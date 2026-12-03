@@ -105,6 +105,7 @@ pub fn run() {
             commands::imap_set_flags,
             commands::imap_move_messages,
             commands::imap_delete_messages,
+            commands::imap_delete_by_message_id,
             commands::imap_get_folder_status,
             commands::imap_fetch_attachment,
             commands::imap_append_message,

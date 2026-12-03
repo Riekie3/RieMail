@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 use crate::imap::client as imap_client;
 use crate::imap::types::{
     DeltaCheckRequest, DeltaCheckResult, ImapConfig, ImapFetchResult, ImapFolder,
@@ -189,6 +190,20 @@ pub async fn imap_delete_messages(
     imap_client::delete_messages(&mut session, &folder, &uid_set).await?;
     let _ = session.logout().await;
     Ok(())
+}
+
+#[tauri::command]
+pub async fn imap_delete_by_message_id(
+    config: ImapConfig,
+    folder: String,
+    message_id: String,
+    keep_newest: bool,
+) -> Result<Vec<u32>, String> {
+    let mut session = imap_client::connect(&config).await?;
+    let result =
+        imap_client::delete_by_message_id(&mut session, &folder, &message_id, keep_newest).await;
+    let _ = session.logout().await;
+    result
 }
 
 #[tauri::command]

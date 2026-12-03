@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { invoke } from '@tauri-apps/api/core';
 
 // ---------- IMAP types ----------
@@ -217,6 +218,20 @@ export async function imapDeleteMessages(
   uids: number[]
 ): Promise<void> {
   return invoke<void>('imap_delete_messages', { config, folder, uids });
+}
+
+/**
+ * Permanently delete the messages in a folder that carry a Message-ID.
+ * @param keepNewest - true to leave the most recently added of them.
+ * @returns The UIDs of the deleted messages.
+ */
+export async function imapDeleteByMessageId(
+  config: ImapConfig,
+  folder: string,
+  messageId: string,
+  keepNewest: boolean
+): Promise<number[]> {
+  return invoke<number[]>('imap_delete_by_message_id', { config, folder, messageId, keepNewest });
 }
 
 /**

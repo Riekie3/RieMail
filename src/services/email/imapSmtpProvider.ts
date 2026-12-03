@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import type { EmailProvider, EmailFolder, SyncResult } from "./types";
 import type { ParsedMessage } from "../gmail/messageParser";
 import { buildImapConfig, buildSmtpConfig } from "../imap/imapConfigBuilder";
@@ -13,6 +14,7 @@ import {
   imapFetchRawMessage,
   imapTestConnection,
   imapAppendMessage,
+  imapDeleteByMessageId,
   smtpSendEmail,
   smtpTestConnection,
   type ImapConfig,
@@ -23,6 +25,7 @@ import { findSpecialFolder } from "../imap/messageHelper";
 import { ensureFreshToken } from "../oauth/oauthTokenManager";
 import { upsertMessage } from "../db/messages";
 import { upsertThread, setThreadLabels, getThreadLabelIds } from "../db/threads";
+import { base64UrlEncode } from "@/utils/emailBuilder";
 
 /**
  * Decode base64url (Gmail/RFC 4648 URL-safe, no padding) to a UTF-8 string.
@@ -96,6 +99,43 @@ function extractSnippet(raw: string, maxLen = 200): string {
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, maxLen);
+}
+
+// ---------------------------------------------------------------------------
+// Drafts
+//
+// IMAP has no draft objects, and APPEND does not reliably report the new
+// message's UID. So every saved copy of a draft carries the same Message-ID,
+// made from the draft ID, and that header finds the copies on the server.
+// ---------------------------------------------------------------------------
+
+const DRAFT_ID_PREFIX = "imap-draft:";
+
+function draftMessageId(draftId: string): string {
+  return `<draft.${draftId.slice(DRAFT_ID_PREFIX.length)}@riemail.local>`;
+}
+
+function setMessageId(rawBase64Url: string, messageId: string): string {
+  const raw = base64UrlDecode(rawBase64Url);
+  const headerEnd = raw.indexOf("\r\n\r\n");
+  const headers = headerEnd !== -1 ? raw.slice(0, headerEnd) : raw;
+  const existing = /^Message-ID:.*(?:\r\n[ \t].*)*/im;
+  const line = `Message-ID: ${messageId}`;
+  const updated = existing.test(headers) ? headers.replace(existing, line) : `${line}\r\n${headers}`;
+  return base64UrlEncode(updated + raw.slice(headers.length));
+}
+
+const draftQueues = new Map<string, Promise<void>>();
+
+/** Run operations on one draft in turn: a delete must not overtake a save. */
+function inDraftOrder<T>(draftId: string, operation: () => Promise<T>): Promise<T> {
+  const result = (draftQueues.get(draftId) ?? Promise.resolve()).then(operation);
+  const forget = () => {
+    if (draftQueues.get(draftId) === settled) draftQueues.delete(draftId);
+  };
+  const settled: Promise<void> = result.then(forget, forget);
+  draftQueues.set(draftId, settled);
+  return result;
 }
 
 /**
@@ -514,14 +554,8 @@ export class ImapSmtpProvider implements EmailProvider {
     rawBase64Url: string,
     _threadId?: string,
   ): Promise<{ draftId: string }> {
-    const config = await this.getImapConfig();
-    const draftsFolder =
-      (await findSpecialFolder(this.accountId, "\\Drafts")) ?? "Drafts";
-
-    await imapAppendMessage(config, draftsFolder, rawBase64Url, "(\\Draft)");
-
-    // IMAP APPEND does not return the new UID, so generate a pseudo draft ID
-    const draftId = `imap-draft-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const draftId = `${DRAFT_ID_PREFIX}${crypto.randomUUID()}`;
+    await this.appendDraft(draftId, rawBase64Url);
     return { draftId };
   }
 
@@ -530,31 +564,68 @@ export class ImapSmtpProvider implements EmailProvider {
     rawBase64Url: string,
     _threadId?: string,
   ): Promise<{ draftId: string }> {
-    // Delete the old draft first, then create a new one
-    try {
-      await this.deleteDraft(draftId);
-    } catch {
-      // Old draft may already be gone; continue with creating the new one
+    if (!draftId.startsWith(DRAFT_ID_PREFIX)) {
+      // A draft known only by folder and UID is replaced by one with its own ID
+      const created = await this.createDraft(rawBase64Url, _threadId);
+      try {
+        await this.deleteDraft(draftId);
+      } catch (err) {
+        console.warn(`[IMAP] Saved the draft but could not remove ${draftId}:`, err);
+      }
+      return created;
     }
 
-    return this.createDraft(rawBase64Url, _threadId);
+    return inDraftOrder(draftId, async () => {
+      // The new copy goes up first, so a failure never leaves the user without one
+      await this.appendDraft(draftId, rawBase64Url);
+      try {
+        await this.deleteDraftCopies(draftId, true);
+      } catch (err) {
+        // The draft is saved; the next save or delete removes what is left over
+        console.warn("[IMAP] Saved the draft but could not remove its old copy:", err);
+      }
+      return { draftId };
+    });
   }
 
   async deleteDraft(draftId: string): Promise<void> {
-    // Try to parse draft ID to get folder + UID info
-    // Draft IDs from IMAP are in message ID format: imap-{accountId}-{folder}-{uid}
+    if (draftId.startsWith(DRAFT_ID_PREFIX)) {
+      return inDraftOrder(draftId, () => this.deleteDraftCopies(draftId, false));
+    }
+
+    // Drafts found by sync have message IDs: imap-{accountId}-{folder}-{uid}
     const { folder, uid } = this.parseImapMessageId(draftId);
 
     if (uid !== null && folder) {
       const config = await this.getImapConfig();
       await imapDeleteMessages(config, folder, [uid]);
     } else {
-      // Generated draft IDs (imap-draft-...) can't be mapped back to a server UID
-      console.warn(
-        `Draft ${draftId} has a generated ID and cannot be deleted from server. ` +
-          "It will be cleaned up on next sync.",
-      );
+      console.warn(`Draft ID ${draftId} does not identify a draft on the server`);
     }
+  }
+
+  private async getDraftsFolder(): Promise<string> {
+    return (await findSpecialFolder(this.accountId, "\\Drafts")) ?? "Drafts";
+  }
+
+  private async appendDraft(draftId: string, rawBase64Url: string): Promise<void> {
+    const config = await this.getImapConfig();
+    await imapAppendMessage(
+      config,
+      await this.getDraftsFolder(),
+      setMessageId(rawBase64Url, draftMessageId(draftId)),
+      "(\\Draft)",
+    );
+  }
+
+  private async deleteDraftCopies(draftId: string, keepNewest: boolean): Promise<void> {
+    const config = await this.getImapConfig();
+    await imapDeleteByMessageId(
+      config,
+      await this.getDraftsFolder(),
+      draftMessageId(draftId),
+      keepNewest,
+    );
   }
 
   // ---- Connection ----

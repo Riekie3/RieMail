@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 
@@ -17,6 +18,7 @@ import {
   imapSetFlags,
   imapMoveMessages,
   imapDeleteMessages,
+  imapDeleteByMessageId,
   imapGetFolderStatus,
   imapFetchAttachment,
   smtpSendEmail,
@@ -191,6 +193,20 @@ describe('IMAP Tauri commands', () => {
       config: testImapConfig,
       folder: 'INBOX',
       uids: [1, 2],
+    });
+  });
+
+  it('imapDeleteByMessageId invokes with correct command and params', async () => {
+    mockInvoke.mockResolvedValue([3]);
+
+    const deleted = await imapDeleteByMessageId(testImapConfig, 'Drafts', '<a@example.com>', true);
+
+    expect(deleted).toEqual([3]);
+    expect(mockInvoke).toHaveBeenCalledWith('imap_delete_by_message_id', {
+      config: testImapConfig,
+      folder: 'Drafts',
+      messageId: '<a@example.com>',
+      keepNewest: true,
     });
   });
 

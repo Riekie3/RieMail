@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 use async_imap::{types::Flag, Authenticator, Client, Session};
 use base64::Engine;
 use futures::StreamExt;
@@ -524,6 +525,45 @@ pub async fn delete_messages(
     .map_err(|_| format!("EXPUNGE timed out after {}s — check your server settings or network connection", IMAP_CMD_TIMEOUT.as_secs()))??;
 
     Ok(())
+}
+
+/// Permanently delete the messages in a folder that carry `message_id`.
+///
+/// `keep_newest` leaves the one with the highest UID, which is the one added
+/// last. Returns the UIDs of the deleted messages.
+pub async fn delete_by_message_id(
+    session: &mut ImapSession,
+    folder: &str,
+    message_id: &str,
+    keep_newest: bool,
+) -> Result<Vec<u32>, String> {
+    // The ID goes inside a quoted string in the command
+    let quotable = |c: char| (c.is_ascii_graphic() || c == ' ') && c != '"' && c != '\\';
+    if message_id.is_empty() || !message_id.chars().all(quotable) {
+        return Err(format!("Cannot search for the Message-ID {message_id:?}"));
+    }
+
+    tokio::time::timeout(IMAP_CMD_TIMEOUT, session.select(folder))
+        .await
+        .map_err(|_| format!("SELECT {folder} timed out after {}s — check your server settings or network connection", IMAP_CMD_TIMEOUT.as_secs()))?
+        .map_err(|e| format!("SELECT {folder} failed: {e}"))?;
+
+    let query = format!("HEADER Message-ID \"{message_id}\"");
+    let found = tokio::time::timeout(IMAP_SEARCH_TIMEOUT, session.uid_search(&query))
+        .await
+        .map_err(|_| format!("UID SEARCH {folder} timed out after {}s — check your server settings or network connection", IMAP_SEARCH_TIMEOUT.as_secs()))?
+        .map_err(|e| format!("UID SEARCH {folder} failed: {e}"))?;
+
+    let mut uids: Vec<u32> = found.into_iter().collect();
+    uids.sort();
+    if keep_newest {
+        uids.pop();
+    }
+    if !uids.is_empty() {
+        let uid_set = uids.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",");
+        delete_messages(session, folder, &uid_set).await?;
+    }
+    Ok(uids)
 }
 
 /// Append a raw message to a folder (for saving sent mail or drafts).
@@ -1832,5 +1872,111 @@ fn format_address_list(addr: Option<&mail_parser::Address>) -> Option<String> {
         None
     } else {
         Some(parts.join(", "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::TcpListener;
+    use tokio::task::JoinHandle;
+
+    const DRAFT_ID: &str = "<draft.abc@riemail.local>";
+
+    /// A server that answers every command with OK and reports `search_result`
+    /// for a search. Returns the commands it received, without their tags.
+    async fn fake_server(search_result: &'static str) -> (ImapConfig, JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = BufReader::new(socket);
+            socket.write_all(b"* OK ready\r\n").await.unwrap();
+            let mut commands = Vec::new();
+            let mut line = String::new();
+            while socket.read_line(&mut line).await.unwrap() > 0 {
+                let (tag, command) = line.trim_end().split_once(' ').unwrap();
+                let untagged = if command.starts_with("UID SEARCH") {
+                    format!("* SEARCH{search_result}\r\n")
+                } else {
+                    String::new()
+                };
+                let reply = format!("{untagged}{tag} OK done\r\n");
+                let logout = command == "LOGOUT";
+                commands.push(command.to_string());
+                socket.write_all(reply.as_bytes()).await.unwrap();
+                if logout {
+                    break;
+                }
+                line.clear();
+            }
+            commands
+        });
+        let config = ImapConfig {
+            host: "127.0.0.1".into(),
+            port,
+            security: "none".into(),
+            username: "user".into(),
+            password: "password".into(),
+            auth_method: "password".into(),
+            accept_invalid_certs: false,
+        };
+        (config, server)
+    }
+
+    async fn delete_copies(
+        search_result: &'static str,
+        message_id: &str,
+        keep_newest: bool,
+    ) -> (Result<Vec<u32>, String>, Vec<String>) {
+        let (config, server) = fake_server(search_result).await;
+        let mut session = connect(&config).await.unwrap();
+        let deleted = delete_by_message_id(&mut session, "Drafts", message_id, keep_newest).await;
+        session.logout().await.unwrap();
+        (deleted, server.await.unwrap())
+    }
+
+    fn sent(commands: &[String], start: &str) -> Vec<String> {
+        commands.iter().filter(|c| c.starts_with(start)).cloned().collect()
+    }
+
+    #[tokio::test]
+    async fn deletes_all_but_the_newest_copy() {
+        let (deleted, commands) = delete_copies(" 30 7 12", DRAFT_ID, true).await;
+
+        assert_eq!(deleted.unwrap(), vec![7, 12]);
+        assert_eq!(
+            sent(&commands, "UID SEARCH"),
+            vec![format!("UID SEARCH HEADER Message-ID \"{DRAFT_ID}\"")]
+        );
+        assert_eq!(sent(&commands, "UID STORE"), vec![r"UID STORE 7,12 +FLAGS (\Deleted)"]);
+        assert_eq!(sent(&commands, "EXPUNGE").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn deletes_every_copy() {
+        let (deleted, commands) = delete_copies(" 30 7", DRAFT_ID, false).await;
+
+        assert_eq!(deleted.unwrap(), vec![7, 30]);
+        assert_eq!(sent(&commands, "UID STORE"), vec![r"UID STORE 7,30 +FLAGS (\Deleted)"]);
+    }
+
+    #[tokio::test]
+    async fn expunges_nothing_when_only_the_newest_copy_exists() {
+        let (deleted, commands) = delete_copies(" 30", DRAFT_ID, true).await;
+
+        assert!(deleted.unwrap().is_empty());
+        assert!(sent(&commands, "UID STORE").is_empty());
+        assert!(sent(&commands, "EXPUNGE").is_empty());
+    }
+
+    #[tokio::test]
+    async fn refuses_an_id_that_would_change_the_search() {
+        for id in ["", "<a\"b@x>", r"<a\b@x>", "<a@x>\r\nA9 DELETE INBOX", "<ä@x>"] {
+            let (deleted, commands) = delete_copies(" 30", id, false).await;
+
+            assert!(deleted.is_err(), "accepted {id:?}");
+            assert!(sent(&commands, "UID").is_empty());
+        }
     }
 }

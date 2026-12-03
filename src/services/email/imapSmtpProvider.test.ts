@@ -1,5 +1,8 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { ImapSmtpProvider } from "./imapSmtpProvider";
+import { buildRawEmail } from "@/utils/emailBuilder";
+import { headerValue } from "@/test/fakeMessageDb";
 
 // Mock all external dependencies
 vi.mock("../db/accounts", () => ({
@@ -32,6 +35,7 @@ vi.mock("../imap/tauriCommands", () => ({
   imapFetchRawMessage: vi.fn(),
   imapTestConnection: vi.fn(),
   imapAppendMessage: vi.fn(),
+  imapDeleteByMessageId: vi.fn(),
   smtpSendEmail: vi.fn(),
   smtpTestConnection: vi.fn(),
 }));
@@ -60,6 +64,7 @@ import {
   imapDeleteMessages,
   imapTestConnection,
   imapAppendMessage,
+  imapDeleteByMessageId,
   smtpSendEmail,
   smtpTestConnection,
 } from "../imap/tauriCommands";
@@ -517,84 +522,154 @@ describe("ImapSmtpProvider", () => {
     });
   });
 
-  describe("createDraft", () => {
-    it("appends to Drafts folder with Draft flag", async () => {
-      vi.mocked(findSpecialFolder).mockResolvedValue("INBOX.Drafts");
-      vi.mocked(imapAppendMessage).mockResolvedValue(undefined);
+  describe("drafts", () => {
+    const buildDraft = (body: string) =>
+      buildRawEmail({
+        from: "user@example.com",
+        to: ["you@example.com"],
+        subject: "Draft",
+        htmlBody: `<p>${body}</p>`,
+      });
 
-      const result = await provider.createDraft("base64data");
+    /** The messages held by a stand-in for the server's Drafts folder. */
+    let server: { uid: number; messageId: string; raw: string }[];
+
+    beforeEach(() => {
+      server = [];
+      let nextUid = 1;
+      vi.mocked(findSpecialFolder).mockResolvedValue("INBOX.Drafts");
+      vi.mocked(imapAppendMessage).mockImplementation(async (_config, _folder, raw) => {
+        server.push({ uid: nextUid++, messageId: headerValue(raw, "Message-ID")!, raw });
+      });
+      vi.mocked(imapDeleteMessages).mockImplementation(async (_config, _folder, uids) => {
+        server = server.filter((m) => !uids.includes(m.uid));
+      });
+      vi.mocked(imapDeleteByMessageId).mockImplementation(
+        async (_config, _folder, messageId, keepNewest) => {
+          const uids = server.filter((m) => m.messageId === messageId).map((m) => m.uid);
+          if (keepNewest) uids.pop();
+          server = server.filter((m) => !uids.includes(m.uid));
+          return uids;
+        },
+      );
+    });
+
+    const bodies = () => server.map((m) => atob(m.raw.replace(/-/g, "+").replace(/_/g, "/")));
+
+    it("appends to the Drafts folder with the Draft flag", async () => {
+      await provider.createDraft(buildDraft("One"));
 
       expect(imapAppendMessage).toHaveBeenCalledWith(
         mockImapConfig,
         "INBOX.Drafts",
-        "base64data",
+        expect.any(String),
         "(\\Draft)",
       );
-      expect(result.draftId).toMatch(/^imap-draft-/);
+      expect(bodies()[0]).toContain("<p>One</p>");
     });
 
     it("falls back to 'Drafts' when special folder not found", async () => {
       vi.mocked(findSpecialFolder).mockResolvedValue(null);
-      vi.mocked(imapAppendMessage).mockResolvedValue(undefined);
 
-      await provider.createDraft("base64data");
+      await provider.createDraft(buildDraft("One"));
 
-      expect(imapAppendMessage).toHaveBeenCalledWith(
-        mockImapConfig,
-        "Drafts",
-        "base64data",
-        "(\\Draft)",
-      );
+      expect(vi.mocked(imapAppendMessage).mock.calls[0]![1]).toBe("Drafts");
     });
-  });
 
-  describe("updateDraft", () => {
-    it("deletes old draft and creates new one", async () => {
-      vi.mocked(findSpecialFolder).mockResolvedValue("Drafts");
-      vi.mocked(imapDeleteMessages).mockResolvedValue(undefined);
-      vi.mocked(imapAppendMessage).mockResolvedValue(undefined);
+    it("keeps one copy on the server however often a draft is saved", async () => {
+      const { draftId } = await provider.createDraft(buildDraft("One"));
+      const second = await provider.updateDraft(draftId, buildDraft("Two"));
+      const third = await provider.updateDraft(second.draftId, buildDraft("Three"));
 
-      const result = await provider.updateDraft(
-        "imap-acc-1-Drafts-500",
-        "newBase64data",
-      );
-
-      // Should delete old draft
-      expect(imapDeleteMessages).toHaveBeenCalledWith(
-        mockImapConfig,
-        "Drafts",
-        [500],
-      );
-      // Should create new draft
-      expect(imapAppendMessage).toHaveBeenCalledWith(
-        mockImapConfig,
-        "Drafts",
-        "newBase64data",
-        "(\\Draft)",
-      );
-      expect(result.draftId).toMatch(/^imap-draft-/);
+      expect(server).toHaveLength(1);
+      expect(bodies()[0]).toContain("<p>Three</p>");
+      // The ID stays valid, so an update queued while offline still finds the draft
+      expect(third.draftId).toBe(draftId);
     });
-  });
 
-  describe("deleteDraft", () => {
-    it("deletes draft by parsed message ID", async () => {
-      vi.mocked(imapDeleteMessages).mockResolvedValue(undefined);
+    it("deletes a saved draft from the server and leaves other drafts", async () => {
+      const first = await provider.createDraft(buildDraft("One"));
+      await provider.createDraft(buildDraft("Other"));
 
+      await provider.deleteDraft(first.draftId);
+
+      expect(server).toHaveLength(1);
+      expect(bodies()[0]).toContain("<p>Other</p>");
+    });
+
+    it("finds the draft again after a restart", async () => {
+      const { draftId } = await provider.createDraft(buildDraft("One"));
+
+      await new ImapSmtpProvider("acc-1").deleteDraft(draftId);
+
+      expect(server).toHaveLength(0);
+    });
+
+    it("keeps the old copy if the new one cannot be saved", async () => {
+      const { draftId } = await provider.createDraft(buildDraft("One"));
+      vi.mocked(imapAppendMessage).mockRejectedValueOnce(new Error("APPEND failed"));
+
+      await expect(provider.updateDraft(draftId, buildDraft("Two"))).rejects.toThrow("APPEND failed");
+
+      expect(bodies()[0]).toContain("<p>One</p>");
+    });
+
+    it("removes copies left behind by a failed cleanup on the next save", async () => {
+      const spy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const { draftId } = await provider.createDraft(buildDraft("One"));
+      vi.mocked(imapDeleteByMessageId).mockRejectedValueOnce(new Error("connection lost"));
+
+      // The new copy is saved, so the save has not failed
+      await provider.updateDraft(draftId, buildDraft("Two"));
+      expect(server).toHaveLength(2);
+
+      await provider.updateDraft(draftId, buildDraft("Three"));
+      expect(server).toHaveLength(1);
+      spy.mockRestore();
+    });
+
+    it("does not leave a draft behind when deleted during a save", async () => {
+      const { draftId } = await provider.createDraft(buildDraft("One"));
+      const append = vi.mocked(imapAppendMessage).getMockImplementation()!;
+      let release: () => void = () => {};
+      vi.mocked(imapAppendMessage).mockImplementationOnce(async (...args) => {
+        await new Promise<void>((resolve) => { release = resolve; });
+        await append(...args);
+      });
+
+      const saving = provider.updateDraft(draftId, buildDraft("Two"));
+      const deleting = provider.deleteDraft(draftId);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      release();
+      await Promise.all([saving, deleting]);
+
+      expect(server).toHaveLength(0);
+    });
+
+    it("replaces a draft known by folder and UID", async () => {
+      server.push({ uid: 500, messageId: "<other-app@example.com>", raw: buildDraft("Synced") });
+
+      const { draftId } = await provider.updateDraft("imap-acc-1-Drafts-500", buildDraft("Edited"));
+      await provider.updateDraft(draftId, buildDraft("Edited again"));
+
+      expect(imapDeleteMessages).toHaveBeenCalledWith(mockImapConfig, "Drafts", [500]);
+      expect(server).toHaveLength(1);
+      expect(bodies()[0]).toContain("<p>Edited again</p>");
+    });
+
+    it("deletes a draft by parsed message ID", async () => {
       await provider.deleteDraft("imap-acc-1-Drafts-500");
 
-      expect(imapDeleteMessages).toHaveBeenCalledWith(
-        mockImapConfig,
-        "Drafts",
-        [500],
-      );
+      expect(imapDeleteMessages).toHaveBeenCalledWith(mockImapConfig, "Drafts", [500]);
     });
 
-    it("warns for generated draft IDs that cannot be deleted", async () => {
+    it("warns for an ID that names no draft", async () => {
       const spy = vi.spyOn(console, "warn").mockImplementation(() => {});
 
       await provider.deleteDraft("imap-draft-1234567890-abc");
 
       expect(imapDeleteMessages).not.toHaveBeenCalled();
+      expect(imapDeleteByMessageId).not.toHaveBeenCalled();
       expect(spy).toHaveBeenCalled();
       spy.mockRestore();
     });

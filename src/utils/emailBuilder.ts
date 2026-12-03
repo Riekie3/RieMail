@@ -21,7 +21,7 @@ export interface EmailDraft {
   attachments?: EmailAttachment[];
 }
 
-function base64UrlEncode(str: string): string {
+export function base64UrlEncode(str: string): string {
   const bytes = new TextEncoder().encode(str);
   let binary = "";
   for (const b of bytes) {

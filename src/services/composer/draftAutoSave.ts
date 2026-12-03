@@ -5,36 +5,48 @@ import { createDraft as createDraftAction, updateDraft as updateDraftAction } fr
 import { buildRawEmail } from "@/utils/emailBuilder";
 import { useAccountStore } from "@/stores/accountStore";
 
+interface AutoSaveSession {
+  accountId: string;
+  unsubscribe: () => void;
+}
+
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-let unsubscribe: (() => void) | null = null;
-let currentAccountId: string | null = null;
+let session: AutoSaveSession | null = null;
+/** Settles when the save in progress, and any waiting behind it, are done. */
+let saving: Promise<void> = Promise.resolve();
 
 const DEBOUNCE_MS = 3000;
 
-async function saveDraft(): Promise<void> {
+async function saveDraft(savingFor: AutoSaveSession): Promise<void> {
+  // The message may have been sent, discarded or closed since this save was queued
+  if (session !== savingFor) return;
+
   const state = useComposerStore.getState();
-  // Capture the accountId at save time to avoid mismatch if user switches accounts during debounce
-  const accountId = currentAccountId;
-  if (!state.isOpen || !accountId) return;
+  // The session holds the accountId, to avoid mismatch if user switches accounts during debounce
+  const { accountId } = savingFor;
+  if (!state.isOpen) return;
 
   const accounts = useAccountStore.getState().accounts;
   const account = accounts.find((a) => a.id === accountId);
   if (!account) return;
 
   // Don't save empty drafts
-  if (!state.bodyHtml && !state.subject && state.to.length === 0) return;
+  if (!state.bodyHtml && !state.subject && [state.to, state.cc, state.bcc].every((l) => l.length === 0)) {
+    return;
+  }
 
   state.setIsSaving(true);
 
   try {
-    const session = unsubscribe;
     const replyHeaders = await getReplyHeaders(accountId, state.inReplyToMessageId);
     // The message may have been sent or discarded while the headers were read
-    if (unsubscribe !== session) return;
+    if (session !== savingFor) return;
 
     const raw = buildRawEmail({
-      from: account.email,
+      from: state.fromEmail ?? account.email,
       to: state.to.length > 0 ? state.to : [""],
+      cc: state.cc,
+      bcc: state.bcc,
       subject: state.subject,
       htmlBody: state.bodyHtml,
       ...replyHeaders,
@@ -48,13 +60,16 @@ async function saveDraft(): Promise<void> {
         : undefined,
     });
 
-    if (state.draftId) {
-      await updateDraftAction(accountId, state.draftId, raw, state.threadId ?? undefined);
-    } else {
-      const result = await createDraftAction(accountId, raw, state.threadId ?? undefined);
-      if (result.data && typeof result.data === "object" && "draftId" in result.data) {
-        state.setDraftId((result.data as { draftId: string }).draftId);
-      }
+    const result = state.draftId
+      ? await updateDraftAction(accountId, state.draftId, raw, state.threadId ?? undefined)
+      : await createDraftAction(accountId, raw, state.threadId ?? undefined);
+
+    // By now the composer may be closed, or hold another message
+    if (session !== savingFor) return;
+
+    // An update can return a new ID too
+    if (result.data && typeof result.data === "object" && "draftId" in result.data) {
+      state.setDraftId((result.data as { draftId: string }).draftId);
     }
 
     state.setLastSavedAt(Date.now());
@@ -67,7 +82,14 @@ async function saveDraft(): Promise<void> {
 
 function scheduleSave(): void {
   if (debounceTimer) clearTimeout(debounceTimer);
-  debounceTimer = setTimeout(saveDraft, DEBOUNCE_MS);
+  debounceTimer = setTimeout(() => {
+    const savingFor = session;
+    if (!savingFor) return;
+    // One at a time: a second save has to know the draft the first one created
+    saving = saving.then(() => saveDraft(savingFor)).catch((err) => {
+      console.error("Failed to auto-save draft:", err);
+    });
+  }, DEBOUNCE_MS);
 }
 
 /**
@@ -75,10 +97,9 @@ function scheduleSave(): void {
  */
 export function startAutoSave(accountId: string): void {
   stopAutoSave();
-  currentAccountId = accountId;
 
   // Subscribe to store changes — trigger debounced save on any field change
-  unsubscribe = useComposerStore.subscribe(
+  const unsubscribe = useComposerStore.subscribe(
     (state, prevState) => {
       if (!state.isOpen) return;
       // Only save when content-relevant fields change
@@ -88,12 +109,15 @@ export function startAutoSave(accountId: string): void {
         state.to !== prevState.to ||
         state.cc !== prevState.cc ||
         state.bcc !== prevState.bcc ||
-        state.attachments !== prevState.attachments
+        state.attachments !== prevState.attachments ||
+        // The first value is the composer picking its default, not an edit
+        (prevState.fromEmail !== null && state.fromEmail !== prevState.fromEmail)
       ) {
         scheduleSave();
       }
     },
   );
+  session = { accountId, unsubscribe };
 }
 
 /**
@@ -104,9 +128,6 @@ export function stopAutoSave(): void {
     clearTimeout(debounceTimer);
     debounceTimer = null;
   }
-  if (unsubscribe) {
-    unsubscribe();
-    unsubscribe = null;
-  }
-  currentAccountId = null;
+  session?.unsubscribe();
+  session = null;
 }
