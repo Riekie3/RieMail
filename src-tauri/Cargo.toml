@@ -1,3 +1,4 @@
+# Modified for RieMail by Rie Sources. See NOTICE.
 [package]
 name = "riemail"
 version = "0.4.21" # x-release-please-version
@@ -22,6 +23,7 @@ log = "0.4"
 tauri = { version = "2.10.0", features = ["tray-icon", "devtools"] }
 tauri-plugin-log = "2"
 tauri-plugin-sql = { version = "2", features = ["sqlite"] }
+sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio"] }
 tauri-plugin-notification = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"

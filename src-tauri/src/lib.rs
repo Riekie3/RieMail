@@ -8,6 +8,7 @@ use tauri::{Emitter, Manager};
 use tauri_plugin_autostart::MacosLauncher;
 
 mod commands;
+mod db;
 mod imap;
 mod oauth;
 mod smtp;
@@ -115,6 +116,9 @@ pub fn run() {
             commands::smtp_test_connection,
         ])
         .setup(|app| {
+            // Before anything else, so the database is ready for the first query
+            db::register(app.handle())?;
+
             {
                 let level = if cfg!(debug_assertions) {
                     log::LevelFilter::Debug

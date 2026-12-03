@@ -1,9 +1,12 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { useRef, useCallback, useLayoutEffect, useMemo, useState, useEffect } from "react";
 import { ImageOff } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { stripRemoteImages, hasBlockedImages } from "@/utils/imageBlocker";
+import { stripRemoteImages, BLOCKED_IMAGES_CSP_META } from "@/utils/imageBlocker";
 import { addToAllowlist } from "@/services/db/imageAllowlist";
 import { escapeHtml, sanitizeHtml } from "@/utils/sanitize";
+import { analyzeLink, type LinkAnalysis } from "@/utils/phishingDetector";
+import { LinkConfirmDialog } from "./LinkConfirmDialog";
 import { useUIStore } from "@/stores/uiStore";
 import type { DbAttachment } from "@/services/db/attachments";
 
@@ -16,6 +19,14 @@ interface EmailRendererProps {
   senderAllowlisted?: boolean;
   messageId?: string | null;
   inlineAttachments?: DbAttachment[];
+  /** Links scoring at least this much need confirmation. Null skips the check */
+  linkRiskThreshold?: number | null;
+}
+
+function openLink(url: string) {
+  openUrl(url).catch((err) => {
+    console.error("Failed to open link:", err);
+  });
 }
 
 export function EmailRenderer({
@@ -27,7 +38,12 @@ export function EmailRenderer({
   senderAllowlisted = false,
   messageId,
   inlineAttachments,
+  linkRiskThreshold = null,
 }: EmailRendererProps) {
+  const [riskyLink, setRiskyLink] = useState<{ url: string; analysis: LinkAnalysis } | null>(null);
+  // A ref, so a new threshold does not rewrite the iframe
+  const thresholdRef = useRef(linkRiskThreshold);
+  thresholdRef.current = linkRiskThreshold;
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const observerRef = useRef<ResizeObserver | null>(null);
   const rafRef = useRef<number>(0);
@@ -91,13 +107,15 @@ export function EmailRenderer({
 
   const isPlainText = !sanitizedBody;
 
-  const bodyHtml = useMemo(() => {
-    let body = sanitizedBody
-      ?? `<pre style="white-space: pre-wrap; font-family: inherit;">${escapeHtml(text ?? "")}</pre>`;
+  const strippedBody = useMemo(
+    () => (shouldBlock && sanitizedBody ? stripRemoteImages(sanitizedBody) : null),
+    [shouldBlock, sanitizedBody],
+  );
+  const blocked = strippedBody !== null && strippedBody !== sanitizedBody;
 
-    if (shouldBlock && sanitizedBody) {
-      body = stripRemoteImages(body);
-    }
+  const bodyHtml = useMemo(() => {
+    let body = strippedBody ?? sanitizedBody
+      ?? `<pre style="white-space: pre-wrap; font-family: inherit;">${escapeHtml(text ?? "")}</pre>`;
 
     // Replace cid: references with resolved data URIs
     if (cidMap.size > 0) {
@@ -108,12 +126,7 @@ export function EmailRenderer({
     }
 
     return body;
-  }, [sanitizedBody, text, shouldBlock, cidMap]);
-
-  const blocked = useMemo(() => {
-    if (!shouldBlock || !sanitizedBody) return false;
-    return hasBlockedImages(stripRemoteImages(sanitizedBody));
-  }, [shouldBlock, sanitizedBody]);
+  }, [strippedBody, sanitizedBody, text, cidMap]);
 
   // Write content directly into iframe document — synchronous, no srcDoc async parsing
   useLayoutEffect(() => {
@@ -133,6 +146,8 @@ export function EmailRenderer({
     doc.write(`<!DOCTYPE html>
 <html>
 <head>
+  ${shouldBlock ? BLOCKED_IMAGES_CSP_META : ""}
+  <meta name="referrer" content="no-referrer">
   <style>
     body {
       margin: 0;
@@ -184,12 +199,23 @@ export function EmailRenderer({
     const handleClick = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
       const anchor = target.closest("a");
-      if (anchor?.href) {
-        e.preventDefault();
-        openUrl(anchor.href).catch((err) => {
-          console.error("Failed to open link:", err);
-        });
+      if (!anchor?.href) return;
+      e.preventDefault();
+
+      const threshold = thresholdRef.current;
+      if (threshold !== null) {
+        // Judge the address as the sender wrote it
+        const written = anchor.getAttribute("href")?.trim() ?? anchor.href;
+        const analysis = analyzeLink(
+          written.startsWith("//") ? `https:${written}` : written,
+          anchor.textContent ?? "",
+        );
+        if (analysis.riskScore >= threshold) {
+          setRiskyLink({ url: anchor.href, analysis });
+          return;
+        }
       }
+      openLink(anchor.href);
     };
     doc.addEventListener("click", handleClick);
 
@@ -198,7 +224,7 @@ export function EmailRenderer({
       observerRef.current?.disconnect();
       cancelAnimationFrame(rafRef.current);
     };
-  }, [bodyHtml, isDark, isPlainText]);
+  }, [bodyHtml, isDark, isPlainText, shouldBlock]);
 
   const handleLoadImages = useCallback(() => {
     setOverrideShow(true);
@@ -236,12 +262,25 @@ export function EmailRenderer({
         </div>
       )}
       <iframe
+        // A document keeps its content security policy when rewritten, so
+        // allowing images needs a new iframe
+        key={shouldBlock ? "images-blocked" : "images-allowed"}
         ref={iframeRef}
         sandbox="allow-same-origin"
         className={`w-full border-0 ${isDark && !isPlainText ? "rounded-md" : ""}`}
         style={{ overflow: "hidden" }}
         title="Email content"
       />
+      {riskyLink && (
+        <LinkConfirmDialog
+          linkAnalysis={riskyLink.analysis}
+          onCancel={() => setRiskyLink(null)}
+          onConfirm={() => {
+            openLink(riskyLink.url);
+            setRiskyLink(null);
+          }}
+        />
+      )}
     </div>
   );
 }

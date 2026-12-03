@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use lettre::{
     transport::smtp::{
@@ -142,21 +143,62 @@ fn extract_envelope(raw: &[u8]) -> Result<lettre::address::Envelope, String> {
         .map_err(|e| format!("Envelope error: {}", e))
 }
 
+/// Remove the `Bcc` header, including folded continuation lines, from a raw
+/// message. The body is left untouched.
+///
+/// RFC 5322 section 3.6.3: blind copies are delivered through the envelope, so
+/// the header must not reach the recipients.
+fn strip_bcc_header(raw: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(raw.len());
+    let mut skipping = false;
+    let mut offset = 0;
+
+    for line in raw.split_inclusive(|&b| b == b'\n') {
+        // A blank line ends the header section
+        if line == b"\r\n" || line == b"\n" {
+            break;
+        }
+        offset += line.len();
+
+        // Lines starting with whitespace continue the previous header
+        if !matches!(line.first(), Some(b' ' | b'\t')) {
+            skipping = line
+                .iter()
+                .position(|&b| b == b':')
+                .is_some_and(|colon| line[..colon].trim_ascii_end().eq_ignore_ascii_case(b"bcc"));
+        }
+        if !skipping {
+            out.extend_from_slice(line);
+        }
+    }
+
+    out.extend_from_slice(&raw[offset..]);
+    out
+}
+
+/// Parse a raw message into the SMTP envelope and the bytes to transmit.
+fn prepare_message(raw: &[u8]) -> Result<(lettre::address::Envelope, Vec<u8>), String> {
+    // The envelope is read first, while the Bcc header is still present
+    let envelope = extract_envelope(raw)?;
+    Ok((envelope, strip_bcc_header(raw)))
+}
+
 /// Send a pre-built RFC 2822 email via SMTP.
 ///
 /// The `raw_email_base64url` parameter is the full email message encoded as
 /// base64url (the same encoding Gmail uses: `+` → `-`, `/` → `_`, no padding).
-/// The function decodes it, extracts the envelope from headers, and sends it.
+/// The function decodes it, extracts the envelope from headers, removes the
+/// `Bcc` header, and sends it.
 pub async fn send_raw_email(
     config: &SmtpConfig,
     raw_email_base64url: &str,
 ) -> Result<SmtpSendResult, String> {
     let raw_bytes = decode_base64url(raw_email_base64url)?;
-    let envelope = extract_envelope(&raw_bytes)?;
+    let (envelope, outgoing) = prepare_message(&raw_bytes)?;
     let transport = build_transport(config)?;
 
     transport
-        .send_raw(&envelope, &raw_bytes)
+        .send_raw(&envelope, &outgoing)
         .await
         .map(|_response| SmtpSendResult {
             success: true,
@@ -225,6 +267,32 @@ mod tests {
         let result = extract_envelope(raw);
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("No recipients found"));
+    }
+
+    #[test]
+    fn test_prepare_message_hides_bcc_but_still_delivers_to_it() {
+        let raw = b"From: alice@example.com\r\nTo: bob@example.com\r\nBcc: secret@example.com\r\nSubject: Test\r\n\r\nBody";
+        let (envelope, outgoing) = prepare_message(raw).unwrap();
+        assert_eq!(envelope.to().len(), 2);
+        assert_eq!(
+            outgoing,
+            b"From: alice@example.com\r\nTo: bob@example.com\r\nSubject: Test\r\n\r\nBody"
+        );
+    }
+
+    #[test]
+    fn test_strip_bcc_header_removes_folded_lines_in_any_case() {
+        let raw = b"To: b@example.com\r\nBCC : one@example.com,\r\n two@example.com,\r\n\tthree@example.com\r\nSubject: Test\r\n continued\r\n\r\nBody";
+        assert_eq!(
+            strip_bcc_header(raw),
+            b"To: b@example.com\r\nSubject: Test\r\n continued\r\n\r\nBody"
+        );
+    }
+
+    #[test]
+    fn test_strip_bcc_header_leaves_body_untouched() {
+        let raw = b"To: b@example.com\nSubject: Test\n\nBcc: this is body text\n";
+        assert_eq!(strip_bcc_header(raw), raw);
     }
 
     #[test]

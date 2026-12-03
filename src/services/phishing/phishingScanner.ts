@@ -1,61 +1,44 @@
-import { scanMessage } from "@/utils/phishingDetector";
+// Modified for RieMail by Rie Sources. See NOTICE.
+import { scanMessage, getRiskThreshold } from "@/utils/phishingDetector";
 import type { MessageScanResult, PhishingSensitivity } from "@/utils/phishingDetector";
 import { getSetting } from "@/services/db/settings";
 import { isPhishingAllowlisted } from "@/services/db/phishingAllowlist";
-import { getCachedScanResult, cacheScanResult } from "@/services/db/linkScanResults";
+
+export interface LinkProtection {
+  /** Clicking a link that scores at least this much asks for confirmation */
+  riskThreshold: number;
+  scan: MessageScanResult;
+}
 
 /**
- * Orchestrates phishing link scanning for a message.
+ * Link protection for one message.
  *
- * Flow:
- * 1. Check if feature is enabled (setting: phishing_detection_enabled)
- * 2. Check if sender is in the allowlist
- * 3. Check cache for existing result
- * 4. Scan the message HTML
- * 5. Cache the result
+ * Returns null when links are not checked: detection is switched off
+ * (setting: phishing_detection_enabled) or the sender is trusted.
+ * Results are not cached. Scanning is cheap, and a stored result would
+ * ignore later changes to the sensitivity setting.
  */
-export async function scanMessageLinks(
+export async function getLinkProtection(
   accountId: string,
   messageId: string,
   bodyHtml: string | null,
   senderAddress: string | null,
-): Promise<MessageScanResult | null> {
-  // 1. Check if phishing detection is enabled
+): Promise<LinkProtection | null> {
   const enabled = await getSetting("phishing_detection_enabled");
   if (enabled === "false") {
     return null;
   }
 
-  // 2. Check if sender is allowlisted
-  if (senderAddress) {
-    const allowlisted = await isPhishingAllowlisted(accountId, senderAddress);
-    if (allowlisted) {
-      return null;
-    }
+  if (senderAddress && (await isPhishingAllowlisted(accountId, senderAddress))) {
+    return null;
   }
 
-  // 3. Check cache
-  const cached = await getCachedScanResult(accountId, messageId);
-  if (cached) {
-    try {
-      return JSON.parse(cached) as MessageScanResult;
-    } catch {
-      // Invalid cache entry — proceed with fresh scan
-    }
-  }
-
-  // 4. Read sensitivity setting and scan the message
   const sensitivityRaw = await getSetting("phishing_sensitivity");
   const sensitivity: PhishingSensitivity =
     sensitivityRaw === "low" || sensitivityRaw === "high" ? sensitivityRaw : "default";
-  const result = scanMessage(messageId, bodyHtml, sensitivity);
 
-  // 5. Cache the result
-  try {
-    await cacheScanResult(accountId, messageId, JSON.stringify(result));
-  } catch (err) {
-    console.error("Failed to cache phishing scan result:", err);
-  }
-
-  return result;
+  return {
+    riskThreshold: getRiskThreshold(sensitivity),
+    scan: scanMessage(messageId, bodyHtml, sensitivity),
+  };
 }

@@ -1,10 +1,12 @@
-import { render, waitFor } from "@testing-library/react";
+// Modified for RieMail by Rie Sources. See NOTICE.
+import { fireEvent, render, waitFor } from "@testing-library/react";
 import { EmailRenderer } from "./EmailRenderer";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import type { DbAttachment } from "@/services/db/attachments";
 
 // Mock dependencies
 vi.mock("@tauri-apps/plugin-opener", () => ({
-  openUrl: vi.fn(),
+  openUrl: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("@/utils/sanitize", () => ({
@@ -56,6 +58,57 @@ function makeAttachment(overrides: Partial<DbAttachment> = {}): DbAttachment {
 describe("EmailRenderer", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("enforces image blocking with a policy that is gone after loading images", () => {
+    const { container, getByText } = render(
+      <EmailRenderer html='<img src="https://tracker.example/p.gif">' text={null} blockImages />,
+    );
+    const blockedFrame = container.querySelector("iframe")!;
+    expect(blockedFrame.contentDocument!.head.innerHTML).toContain("img-src data:");
+
+    fireEvent.click(getByText("Load images"));
+
+    const openFrame = container.querySelector("iframe")!;
+    expect(openFrame).not.toBe(blockedFrame);
+    expect(openFrame.contentDocument!.head.innerHTML).not.toContain("Content-Security-Policy");
+    expect(openFrame.contentDocument!.body.innerHTML).toContain('src="https://tracker.example/p.gif"');
+  });
+
+  function clickLink(html: string, linkRiskThreshold: number | null) {
+    const view = render(
+      <EmailRenderer html={html} text={null} linkRiskThreshold={linkRiskThreshold} />,
+    );
+    fireEvent.click(view.container.querySelector("iframe")!.contentDocument!.querySelector("a")!);
+    return view;
+  }
+
+  const disguisedLink = '<a href="https://evil.example/x">www.paypal.com</a>';
+
+  it("asks before opening a risky link", () => {
+    const { getByText } = clickLink(disguisedLink, 40);
+    expect(openUrl).not.toHaveBeenCalled();
+
+    fireEvent.click(getByText("Open Anyway"));
+
+    expect(openUrl).toHaveBeenCalledWith("https://evil.example/x");
+  });
+
+  it("does not open a risky link after Go Back", () => {
+    const { getByText } = clickLink(disguisedLink, 40);
+    fireEvent.click(getByText("Go Back"));
+    expect(openUrl).not.toHaveBeenCalled();
+  });
+
+  it("opens an ordinary link straight away", () => {
+    const { queryByText } = clickLink('<a href="https://example.com/page">Read</a>', 40);
+    expect(openUrl).toHaveBeenCalledWith("https://example.com/page");
+    expect(queryByText("Open Anyway")).toBeNull();
+  });
+
+  it("opens any link straight away when links are not checked", () => {
+    clickLink(disguisedLink, null);
+    expect(openUrl).toHaveBeenCalledWith("https://evil.example/x");
   });
 
   it("renders plain text when no html provided", () => {

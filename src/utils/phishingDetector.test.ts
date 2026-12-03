@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { describe, it, expect } from "vitest";
 import {
   getRiskLevel,
@@ -487,5 +488,31 @@ describe("scanMessage sensitivity", () => {
   it("default sensitivity shows banner for score 55", () => {
     const result = scanMessage("msg-sens-5", html55, "default");
     expect(result.showBanner).toBe(true);
+  });
+});
+
+// ── Honest links that must stay quiet ───────────────────────────
+
+describe("False positives", () => {
+  it.each([
+    "https://shop.example.com/purchase/123",
+    "https://pineapple.example.com/",
+    "https://s3.amazonaws.com/bucket/file",
+    "https://login.microsoftonline.com/common",
+    "https://github.com/google/material-design-icons",
+    "https://www.google.co.uk/maps",
+  ])("does not flag a brand in %s", (url) => {
+    const result = analyzeLink(url, "Open");
+    expect(result.triggeredRules.map((r) => r.ruleId)).not.toContain("brand-impersonation");
+  });
+
+  it("does not read a file name as a web address", () => {
+    const result = analyzeLink("https://files.example.com/d/1", "invoice.pdf");
+    expect(result.riskScore).toBe(0);
+  });
+
+  it("tells domains under a country code apart", () => {
+    const result = analyzeLink("https://evil.co.uk/", "www.bbc.co.uk");
+    expect(result.triggeredRules.map((r) => r.ruleId)).toContain("display-mismatch");
   });
 });

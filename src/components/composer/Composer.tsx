@@ -1,9 +1,10 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CSSTransition } from "react-transition-group";
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
-import Image from "@tiptap/extension-image";
+import { ComposerImage } from "./ComposerImage";
 import { Clock, Maximize2, Minimize2, ExternalLink } from "lucide-react";
 
 import { Button } from "@/components/ui/Button";
@@ -79,7 +80,7 @@ export function Composer() {
       Placeholder.configure({
         placeholder: "Write your message...",
       }),
-      Image.configure({
+      ComposerImage.configure({
         inline: true,
         allowBase64: true,
       }),

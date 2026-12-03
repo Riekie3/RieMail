@@ -5,7 +5,9 @@ let db: Database | null = null;
 
 export async function getDb(): Promise<Database> {
   if (!db) {
-    db = await Database.load("sqlite:riemail.db");
+    // The Rust side opens this database with a single connection (see db.rs).
+    // `load` would replace it with a multi-connection pool.
+    db = Database.get("sqlite:riemail.db");
   }
   return db;
 }
@@ -46,6 +48,27 @@ export function buildDynamicUpdate(
  */
 let txQueue: Promise<void> = Promise.resolve();
 
+const BEGIN_ATTEMPTS = 20;
+const BEGIN_RETRY_MS = 250;
+
+/**
+ * Start a transaction. The queue above only covers this window, and all windows
+ * share one connection, so wait if another window's transaction is still open.
+ */
+async function beginTransaction(database: Database): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await database.execute("BEGIN TRANSACTION", []);
+      return;
+    } catch (err) {
+      if (attempt >= BEGIN_ATTEMPTS || !String(err).includes("within a transaction")) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, BEGIN_RETRY_MS));
+    }
+  }
+}
+
 export async function withTransaction(fn: (db: Database) => Promise<void>): Promise<void> {
   // Queue this transaction behind any currently-running one.
   // This serialises all transactions without blocking non-transactional reads.
@@ -63,7 +86,7 @@ export async function withTransaction(fn: (db: Database) => Promise<void>): Prom
 
   const database = await getDb();
   try {
-    await database.execute("BEGIN TRANSACTION", []);
+    await beginTransaction(database);
     try {
       await fn(database);
       await database.execute("COMMIT", []);

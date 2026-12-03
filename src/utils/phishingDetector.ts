@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 /**
  * Phishing Link Heuristic Detection Engine
  *
@@ -60,6 +61,12 @@ const IMPERSONATED_BRANDS = [
 ];
 
 const MAX_LINKS = 200;
+
+/** Second-level labels used under country codes, as in example.co.uk */
+const COUNTRY_SECOND_LEVEL = new Set(["co", "com", "net", "org", "gov", "edu", "ac"]);
+
+/** Link text ending in one of these is a file name, not a web address */
+const FILE_NAME_TEXT = /^[^/]+\.(?:pdf|docx?|xlsx?|pptx?|csv|txt|png|jpe?g|gif|zip|mp4|js)$/i;
 
 // ── Risk Level ─────────────────────────────────────────────────────
 
@@ -137,9 +144,12 @@ function checkSuspiciousTld(hostname: string): TriggeredRule | null {
  */
 function getRegistrableDomain(hostname: string): string {
   const parts = hostname.toLowerCase().split(".");
-  // Return last 2 parts (e.g. "example.com" from "sub.example.com")
+  // Last 2 parts (e.g. "example.com" from "sub.example.com"), or the last 3
+  // under a country code (e.g. "example.co.uk")
   if (parts.length >= 2) {
-    return parts.slice(-2).join(".");
+    const countryDomain =
+      parts[parts.length - 1]!.length === 2 && COUNTRY_SECOND_LEVEL.has(parts[parts.length - 2]!);
+    return parts.slice(countryDomain ? -3 : -2).join(".");
   }
   return hostname.toLowerCase();
 }
@@ -150,7 +160,7 @@ function checkDisplayHrefMismatch(url: string, displayText: string): TriggeredRu
 
   // Check if display text looks like a URL (contains :// or matches domain pattern)
   const looksLikeUrl = trimmed.includes("://") || /^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(\/|$)/.test(trimmed);
-  if (!looksLikeUrl) return null;
+  if (!looksLikeUrl || FILE_NAME_TEXT.test(trimmed)) return null;
 
   // Extract domain from display text
   let displayDomain: string;
@@ -292,16 +302,27 @@ function checkUrlObfuscation(url: string, _hostname: string): TriggeredRule | nu
   return null;
 }
 
-function checkBrandImpersonation(hostname: string, pathname: string): TriggeredRule | null {
+/**
+ * A brand must appear as a whole word, so that "purchase" is not "chase". In
+ * the path it only counts when something else about the link is already odd:
+ * plenty of honest pages are named after a company.
+ */
+function checkBrandImpersonation(
+  hostname: string,
+  pathname: string,
+  otherwiseSuspicious: boolean,
+): TriggeredRule | null {
   const lowerHost = hostname.toLowerCase();
   const lowerPath = pathname.toLowerCase();
   const registrable = getRegistrableDomain(lowerHost);
   // Extract just the second-level domain name (e.g. "paypal" from "paypal.com")
   const sld = registrable.split(".")[0] ?? "";
 
+  const hostWords = lowerHost.split(/[.-]/);
+  const pathWords = otherwiseSuspicious ? lowerPath.split(/[^a-z0-9]+/) : [];
+
   for (const brand of IMPERSONATED_BRANDS) {
-    // Brand must appear anywhere in the hostname or path
-    const brandInUrl = lowerHost.includes(brand) || lowerPath.includes(brand);
+    const brandInUrl = hostWords.includes(brand) || pathWords.includes(brand);
 
     if (brandInUrl) {
       // Safe only if the SLD exactly matches the brand (i.e. it's the real domain)
@@ -392,7 +413,7 @@ export function analyzeLink(url: string, displayText: string): LinkAnalysis {
   if (obfuscation) triggeredRules.push(obfuscation);
 
   // Rule 10: Brand impersonation
-  const brand = checkBrandImpersonation(hostname, pathname);
+  const brand = checkBrandImpersonation(hostname, pathname, triggeredRules.length > 0);
   if (brand) triggeredRules.push(brand);
 
   const riskScore = triggeredRules.reduce((sum, r) => sum + r.score, 0);
@@ -456,6 +477,11 @@ const SENSITIVITY_THRESHOLDS: Record<PhishingSensitivity, { scoreThreshold: numb
   default: { scoreThreshold: 40, countThreshold: 3 },
   high: { scoreThreshold: 20, countThreshold: 1 },
 };
+
+/** Score from which a single link is worth warning about */
+export function getRiskThreshold(sensitivity: PhishingSensitivity): number {
+  return SENSITIVITY_THRESHOLDS[sensitivity].scoreThreshold;
+}
 
 export function scanMessage(messageId: string, html: string | null, sensitivity: PhishingSensitivity = "default"): MessageScanResult {
   if (!html) {

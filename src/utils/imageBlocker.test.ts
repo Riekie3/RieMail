@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { describe, it, expect } from "vitest";
 import { stripRemoteImages, restoreRemoteImages, hasBlockedImages } from "./imageBlocker";
 
@@ -16,6 +17,14 @@ describe("stripRemoteImages", () => {
     const html = '<img src="https://cdn.example.com/image.png" alt="photo" />';
     const result = stripRemoteImages(html);
     expect(result).toContain('data-blocked-src="https://cdn.example.com/image.png"');
+  });
+
+  it("blocks protocol-relative images", () => {
+    const html = '<img src="//tracker.example.com/pixel.gif" /><div style="background: url(//tracker.example.com/bg.png)">x</div>';
+    const result = stripRemoteImages(html);
+    expect(result).toContain('data-blocked-src="//tracker.example.com/pixel.gif"');
+    expect(result).not.toContain("bg.png");
+    expect(hasBlockedImages(result)).toBe(true);
   });
 
   it("preserves data: URIs", () => {

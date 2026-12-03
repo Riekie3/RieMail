@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // Mock Database before importing module under test
@@ -7,7 +8,7 @@ const mockDb = { execute: mockExecute, select: mockSelect };
 
 vi.mock("@tauri-apps/plugin-sql", () => ({
   default: {
-    load: vi.fn(() => Promise.resolve(mockDb)),
+    get: vi.fn(() => mockDb),
   },
 }));
 
@@ -18,6 +19,22 @@ describe("withTransaction", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockExecute.mockResolvedValue(undefined);
+  });
+
+  it("waits when another window's transaction is still open", async () => {
+    mockExecute.mockRejectedValueOnce(
+      new Error("cannot start a transaction within a transaction"),
+    );
+    const callback = vi.fn(async () => {});
+
+    await withTransaction(callback);
+
+    expect(callback).toHaveBeenCalledTimes(1);
+    expect(mockExecute.mock.calls.map((c) => c[0])).toEqual([
+      "BEGIN TRANSACTION",
+      "BEGIN TRANSACTION",
+      "COMMIT",
+    ]);
   });
 
   it("executes BEGIN, callback, COMMIT in order", async () => {

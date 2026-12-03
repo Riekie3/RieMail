@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { memo, useState, useRef, useEffect, useMemo, forwardRef } from "react";
 import { formatFullDate } from "@/utils/date";
 import { EmailRenderer } from "./EmailRenderer";
@@ -8,6 +9,10 @@ import type { DbAttachment } from "@/services/db/attachments";
 import { MailMinus } from "lucide-react";
 import { AuthBadge } from "./AuthBadge";
 import { AuthWarningBanner } from "./AuthWarningBanner";
+import { PhishingBanner } from "./PhishingBanner";
+import { getLinkProtection, type LinkProtection } from "@/services/phishing/phishingScanner";
+import { addToPhishingAllowlist } from "@/services/db/phishingAllowlist";
+import { getRiskThreshold } from "@/utils/phishingDetector";
 
 interface MessageItemProps {
   message: DbMessage;
@@ -26,6 +31,8 @@ export const MessageItem = memo(forwardRef<HTMLDivElement, MessageItemProps>(fun
   const [attachments, setAttachments] = useState<DbAttachment[]>([]);
   const [authBannerDismissed, setAuthBannerDismissed] = useState(false);
   const attachmentsLoadedRef = useRef(false);
+  // undefined until the settings have loaded, null when links are not checked
+  const [linkProtection, setLinkProtection] = useState<LinkProtection | null>();
 
   const loadAttachments = async () => {
     if (attachmentsLoadedRef.current) return;
@@ -52,6 +59,32 @@ export const MessageItem = memo(forwardRef<HTMLDivElement, MessageItemProps>(fun
       loadAttachments();
     }
   }, [focused]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!expanded) return;
+    let cancelled = false;
+    getLinkProtection(message.account_id, message.id, message.body_html, message.from_address)
+      .then((protection) => {
+        if (!cancelled) setLinkProtection(protection);
+      })
+      .catch((err) => console.error("Failed to check links:", err));
+    return () => { cancelled = true; };
+  }, [expanded, message.account_id, message.id, message.body_html, message.from_address]);
+
+  // Links are checked with the default sensitivity until the settings are known
+  const linkRiskThreshold = linkProtection === undefined
+    ? getRiskThreshold("default")
+    : linkProtection?.riskThreshold ?? null;
+
+  const handleTrustSender = async () => {
+    if (!message.from_address) return;
+    try {
+      await addToPhishingAllowlist(message.account_id, message.from_address);
+      setLinkProtection(null);
+    } catch (err) {
+      console.error("Failed to trust sender:", err);
+    }
+  };
 
   const handleToggle = () => {
     const willExpand = !expanded;
@@ -123,6 +156,10 @@ export const MessageItem = memo(forwardRef<HTMLDivElement, MessageItemProps>(fun
             />
           )}
 
+          {linkProtection?.scan.showBanner && (
+            <PhishingBanner scanResult={linkProtection.scan} onTrustSender={handleTrustSender} />
+          )}
+
           {message.list_unsubscribe && (
             <UnsubscribeLink
               header={message.list_unsubscribe}
@@ -144,6 +181,7 @@ export const MessageItem = memo(forwardRef<HTMLDivElement, MessageItemProps>(fun
               senderAllowlisted={senderAllowlisted}
               messageId={message.id}
               inlineAttachments={attachments.filter((a) => a.content_id)}
+              linkRiskThreshold={linkRiskThreshold}
             />
           ) : (
             <div className="py-8 text-center text-text-tertiary text-sm">Loading...</div>

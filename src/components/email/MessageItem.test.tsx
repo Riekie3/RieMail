@@ -1,8 +1,20 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, act } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { createRef } from "react";
 import { MessageItem } from "./MessageItem";
+import { getLinkProtection } from "@/services/phishing/phishingScanner";
+import { addToPhishingAllowlist } from "@/services/db/phishingAllowlist";
+import { scanMessage } from "@/utils/phishingDetector";
 import type { DbMessage } from "@/services/db/messages";
+
+vi.mock("@/services/phishing/phishingScanner", () => ({
+  getLinkProtection: vi.fn().mockResolvedValue(null),
+}));
+
+vi.mock("@/services/db/phishingAllowlist", () => ({
+  addToPhishingAllowlist: vi.fn().mockResolvedValue(undefined),
+}));
 
 vi.mock("./EmailRenderer", () => ({
   EmailRenderer: () => <div data-testid="email-renderer" />,
@@ -59,6 +71,19 @@ function makeMessage(overrides: Partial<DbMessage> = {}): DbMessage {
 describe("MessageItem", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("warns about risky links and stops once the sender is trusted", async () => {
+    vi.mocked(getLinkProtection).mockResolvedValueOnce({
+      riskThreshold: 40,
+      scan: scanMessage("m1", '<a href="https://evil.example/x">www.paypal.com</a>'),
+    });
+    render(<MessageItem message={makeMessage()} isLast={true} blockImages={false} />);
+
+    fireEvent.click(await screen.findByText("Trust this sender"));
+
+    expect(addToPhishingAllowlist).toHaveBeenCalledWith("a1", "bob@example.com");
+    await waitFor(() => expect(screen.queryByText("Trust this sender")).toBeNull());
   });
 
   it("renders sender name", () => {

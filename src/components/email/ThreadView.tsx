@@ -1,5 +1,6 @@
 // Modified for RieMail by Rie Sources. See NOTICE.
 import { useEffect, useState, useRef, useCallback } from "react";
+import { stripRemoteImages, BLOCKED_IMAGES_CSP_META } from "@/utils/imageBlocker";
 import { MessageItem } from "./MessageItem";
 import { ActionBar } from "./ActionBar";
 import { getMessagesForThread, type DbMessage } from "@/services/db/messages";
@@ -193,13 +194,19 @@ export function ThreadView({ thread }: ThreadViewProps) {
     const doc = iframe.contentDocument ?? iframe.contentWindow?.document;
     if (!doc) { document.body.removeChild(iframe); return; }
 
+    // Printing must not load images the reading view is blocking
+    const blockPrintImages = blockImages !== false && messages.some(
+      (m) => !(m.from_address && allowlistedSenders.has(m.from_address)),
+    );
+
     const messagesHtml = messages.map((msg) => {
       const date = new Date(msg.date).toLocaleString();
       const from = msg.from_name
         ? `${escapeHtml(msg.from_name)} &lt;${escapeHtml(msg.from_address ?? "")}&gt;`
         : escapeHtml(msg.from_address ?? "Unknown");
       const to = escapeHtml(msg.to_addresses ?? "");
-      const body = msg.body_html ? sanitizeHtml(msg.body_html) : escapeHtml(msg.body_text ?? "");
+      const safeBody = msg.body_html ? sanitizeHtml(msg.body_html) : escapeHtml(msg.body_text ?? "");
+      const body = blockPrintImages ? stripRemoteImages(safeBody) : safeBody;
       return `
         <div style="margin-bottom:24px;padding-bottom:16px;border-bottom:1px solid #e5e5e5">
           <div style="margin-bottom:8px;color:#666;font-size:12px">
@@ -213,7 +220,7 @@ export function ThreadView({ thread }: ThreadViewProps) {
 
     const safeSubject = escapeHtml(thread.subject ?? "");
     doc.open();
-    doc.write(`<!DOCTYPE html><html><head><title>${safeSubject || "Email"}</title>
+    doc.write(`<!DOCTYPE html><html><head>${blockPrintImages ? BLOCKED_IMAGES_CSP_META : ""}<title>${safeSubject || "Email"}</title>
       <style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:800px;margin:20px auto;color:#333;font-size:14px}
       h1{font-size:18px;margin-bottom:8px}img{max-width:100%}</style></head>
       <body><h1>${safeSubject || "(No subject)"}</h1>${messagesHtml}</body></html>`);
@@ -222,7 +229,7 @@ export function ThreadView({ thread }: ThreadViewProps) {
     iframe.contentWindow?.focus();
     iframe.contentWindow?.print();
     setTimeout(() => document.body.removeChild(iframe), 1000);
-  }, [messages, thread.subject]);
+  }, [messages, thread.subject, blockImages, allowlistedSenders]);
 
   // Message-level keyboard navigation (ArrowUp / ArrowDown)
   const [focusedMsgIdx, setFocusedMsgIdx] = useState(-1);
