@@ -5,9 +5,10 @@ import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
 import { Reply, ReplyAll, Forward, Send, Maximize2, RotateCcw, X, Loader2 } from "lucide-react";
 import { useAccountStore } from "@/stores/accountStore";
-import { useComposerStore } from "@/stores/composerStore";
+import { useComposerStore, type ComposerMessage } from "@/stores/composerStore";
 import { useUIStore } from "@/stores/uiStore";
-import { sendEmail, archiveThread } from "@/services/emailActions";
+import { archiveThread } from "@/services/emailActions";
+import { deliverMessage } from "@/services/composer/deliverMessage";
 import { buildRawEmail } from "@/utils/emailBuilder";
 import { getReplyHeaders } from "@/services/composer/replyHeaders";
 import { upsertContact } from "@/services/db/contacts";
@@ -168,17 +169,19 @@ export function InlineReply({ thread, messages, accountId, noReply, onSent }: In
 
     setSending(true);
     try {
-      let html = editor.getHTML();
+      const bodyHtml = editor.getHTML();
+      let html = bodyHtml;
       if (signatureHtml) {
         html += `<div style="margin-top:16px;border-top:1px solid #e5e5e5;padding-top:12px">${signatureHtml}</div>`;
       }
 
       const replyHeaders = await getReplyHeaders(accountId, lastMessage?.id);
+      const subject = getSubject();
       const raw = buildRawEmail({
         from: activeAccount.email,
         to,
         cc: cc.length > 0 ? cc : undefined,
-        subject: getSubject(),
+        subject,
         htmlBody: html,
         ...replyHeaders,
         threadId: thread.id,
@@ -188,12 +191,29 @@ export function InlineReply({ thread, messages, accountId, noReply, onSent }: In
       const delaySetting = await getSetting("undo_send_delay_seconds");
       const delay = parseInt(delaySetting ?? "5", 10) * 1000;
 
+      // This reply has no draft: if the send fails, the composer is where it goes back to
+      const message: ComposerMessage = {
+        mode: mode ?? "reply",
+        to,
+        cc,
+        bcc: [],
+        subject,
+        bodyHtml,
+        threadId: thread.id,
+        inReplyToMessageId: lastMessage?.id ?? null,
+        draftId: null,
+        fromEmail: null,
+        attachments: [],
+        signatureHtml,
+        signatureId: null,
+      };
+
       const { setUndoSendVisible, setUndoSendTimer } = useComposerStore.getState();
       setUndoSendVisible(true);
 
       const timer = setTimeout(async () => {
         try {
-          await sendEmail(accountId, raw, thread.id);
+          if (!(await deliverMessage(accountId, raw, message))) return;
 
           // Send & archive: remove from inbox if enabled
           if (useUIStore.getState().sendAndArchive) {

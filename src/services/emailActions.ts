@@ -45,6 +45,8 @@ export type EmailAction =
       type: "sendMessage";
       rawBase64Url: string;
       threadId?: string;
+      /** The saved draft of this message, deleted once it has been sent. */
+      draftId?: string;
     }
   | {
       type: "createDraft";
@@ -236,7 +238,7 @@ async function applyLocalDbUpdate(
 
 function getResourceId(action: EmailAction): string {
   if ("threadId" in action && action.threadId) return action.threadId;
-  if ("draftId" in action) return action.draftId;
+  if ("draftId" in action && action.draftId) return action.draftId;
   return crypto.randomUUID();
 }
 
@@ -286,8 +288,12 @@ async function executeViaProvider(
       return provider.addLabel(action.threadId, action.labelId);
     case "removeLabel":
       return provider.removeLabel(action.threadId, action.labelId);
-    case "sendMessage":
-      return provider.sendMessage(action.rawBase64Url, action.threadId);
+    case "sendMessage": {
+      const sent = await provider.sendMessage(action.rawBase64Url, action.threadId);
+      // Only now: a send that is refused, even after waiting in the queue, keeps its draft
+      if (action.draftId) await discardSentDraft(accountId, action.draftId);
+      return sent;
+    }
     case "createDraft":
       return provider.createDraft(action.rawBase64Url, action.threadId);
     case "updateDraft":
@@ -298,6 +304,15 @@ async function executeViaProvider(
       );
     case "deleteDraft":
       return provider.deleteDraft(action.draftId);
+  }
+}
+
+/** Never throws: the message has gone out, and reporting a failure would get it sent twice. */
+async function discardSentDraft(accountId: string, draftId: string): Promise<void> {
+  try {
+    await executeEmailAction(accountId, { type: "deleteDraft", draftId });
+  } catch (err) {
+    console.warn(`Could not delete draft ${draftId} of a sent message:`, err);
   }
 }
 
@@ -488,11 +503,13 @@ export async function sendEmail(
   accountId: string,
   rawBase64Url: string,
   threadId?: string,
+  draftId?: string,
 ): Promise<ActionResult> {
   const result = await executeEmailAction(accountId, {
     type: "sendMessage",
     rawBase64Url,
     threadId,
+    draftId,
   });
 
   // Notify the UI to refresh (so sent message appears in Sent folder)

@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { create } from "zustand";
 
 export type ComposerMode = "new" | "reply" | "replyAll" | "forward";
@@ -12,7 +13,37 @@ export interface ComposerAttachment {
   content: string; // base64
 }
 
+/** Everything needed to put a message back in the composer. */
+export type ComposerMessage = Pick<
+  ComposerState,
+  | "mode"
+  | "to"
+  | "cc"
+  | "bcc"
+  | "subject"
+  | "bodyHtml"
+  | "threadId"
+  | "inReplyToMessageId"
+  | "draftId"
+  | "fromEmail"
+  | "attachments"
+  | "signatureHtml"
+  | "signatureId"
+>;
+
+export interface FailedSend {
+  accountId: string;
+  error: string;
+  message: ComposerMessage;
+}
+
 export interface ComposerState {
+  /** Messages that could not be sent, waiting for the user to reopen or discard them. */
+  failedSends: FailedSend[];
+  /** The composer holds a reopened message, whose signature must be left as it was. */
+  isRestored: boolean;
+  /** Goes up with each message opened, also when the composer was already open. */
+  openCount: number;
   isOpen: boolean;
   mode: ComposerMode;
   to: string[];
@@ -64,9 +95,16 @@ export interface ComposerState {
   setViewMode: (mode: ComposerViewMode) => void;
   setSignatureHtml: (html: string) => void;
   setSignatureId: (id: string | null) => void;
+  addFailedSend: (failed: FailedSend) => void;
+  /** Reopen the oldest failed message, unless another one is being written. */
+  restoreFailedSend: () => void;
+  discardFailedSend: () => void;
 }
 
 export const useComposerStore = create<ComposerState>((set) => ({
+  failedSends: [],
+  isRestored: false,
+  openCount: 0,
   isOpen: false,
   mode: "new",
   to: [],
@@ -89,7 +127,9 @@ export const useComposerStore = create<ComposerState>((set) => ({
   signatureId: null,
 
   openComposer: (opts) =>
-    set({
+    set((state) => ({
+      openCount: state.openCount + 1,
+      isRestored: false,
       isOpen: true,
       mode: opts?.mode ?? "new",
       to: opts?.to ?? [],
@@ -108,9 +148,10 @@ export const useComposerStore = create<ComposerState>((set) => ({
       isSaving: false,
       signatureHtml: "",
       signatureId: null,
-    }),
+    })),
   closeComposer: () =>
     set({
+      isRestored: false,
       isOpen: false,
       mode: "new",
       to: [],
@@ -152,4 +193,23 @@ export const useComposerStore = create<ComposerState>((set) => ({
   setViewMode: (viewMode) => set({ viewMode }),
   setSignatureHtml: (signatureHtml) => set({ signatureHtml }),
   setSignatureId: (signatureId) => set({ signatureId }),
+  addFailedSend: (failed) =>
+    set((state) => ({ failedSends: [...state.failedSends, failed] })),
+  restoreFailedSend: () =>
+    set((state) => {
+      const [failed, ...rest] = state.failedSends;
+      if (!failed || state.isOpen) return {};
+      return {
+        ...failed.message,
+        failedSends: rest,
+        isRestored: true,
+        isOpen: true,
+        showCcBcc: failed.message.cc.length > 0 || failed.message.bcc.length > 0,
+        viewMode: "modal",
+        lastSavedAt: null,
+        isSaving: false,
+      };
+    }),
+  discardFailedSend: () =>
+    set((state) => ({ failedSends: state.failedSends.slice(1) })),
 }));

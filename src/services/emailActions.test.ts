@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
 // Mock dependencies
@@ -51,6 +52,8 @@ import {
   spamThread,
   moveThread,
   executeEmailAction,
+  executeQueuedAction,
+  sendEmail,
 } from "./emailActions";
 import { navigateToThread, getSelectedThreadId } from "@/router/navigate";
 import { createMockEmailProvider, createMockUIStoreState, createMockThreadStoreState } from "@/test/mocks";
@@ -290,5 +293,72 @@ describe("emailActions", () => {
       expect(result.success).toBe(true);
       expect(mockProvider.createDraft).toHaveBeenCalledWith("base64data", undefined);
     });
+  });
+});
+
+describe("sending a message that has a saved draft", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(getEmailProvider).mockResolvedValue(mockProvider as never);
+    vi.mocked(useUIStore.getState).mockReturnValue(createMockUIStoreState() as never);
+  });
+
+  it("deletes the draft once the message has been sent", async () => {
+    const result = await sendEmail("acct-1", "raw", "t1", "draft-1");
+
+    expect(result.success).toBe(true);
+    expect(mockProvider.deleteDraft).toHaveBeenCalledWith("draft-1");
+  });
+
+  it("keeps the draft when the server refuses the message", async () => {
+    mockProvider.sendMessage.mockRejectedValueOnce(
+      "SMTP send error: permanent error (550): Mailbox unavailable",
+    );
+
+    const result = await sendEmail("acct-1", "raw", "t1", "draft-1");
+
+    expect(result.success).toBe(false);
+    expect(mockProvider.deleteDraft).not.toHaveBeenCalled();
+    expect(enqueuePendingOperation).not.toHaveBeenCalled();
+  });
+
+  it("keeps the draft while the message waits in the offline queue", async () => {
+    vi.mocked(useUIStore.getState).mockReturnValue(
+      createMockUIStoreState({ isOnline: false }) as never,
+    );
+
+    const result = await sendEmail("acct-1", "raw", "t1", "draft-1");
+
+    expect(result.queued).toBe(true);
+    expect(mockProvider.deleteDraft).not.toHaveBeenCalled();
+    expect(vi.mocked(enqueuePendingOperation).mock.calls).toEqual([
+      ["acct-1", "sendMessage", "t1", { rawBase64Url: "raw", threadId: "t1", draftId: "draft-1" }],
+    ]);
+  });
+
+  it("deletes the draft after a queued send goes through", async () => {
+    await executeQueuedAction("acct-1", "sendMessage", { rawBase64Url: "raw", draftId: "draft-1" });
+
+    expect(mockProvider.deleteDraft).toHaveBeenCalledWith("draft-1");
+  });
+
+  it("keeps the draft when a queued send fails", async () => {
+    mockProvider.sendMessage.mockRejectedValueOnce("SMTP send error: permanent error (550): No");
+
+    await expect(
+      executeQueuedAction("acct-1", "sendMessage", { rawBase64Url: "raw", draftId: "draft-1" }),
+    ).rejects.toContain("550");
+
+    expect(mockProvider.deleteDraft).not.toHaveBeenCalled();
+  });
+
+  it("still counts the message as sent if the draft cannot be deleted", async () => {
+    mockProvider.deleteDraft.mockRejectedValueOnce(new Error("Draft not found"));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const result = await sendEmail("acct-1", "raw", "t1", "draft-1");
+
+    expect(result.success).toBe(true);
   });
 });

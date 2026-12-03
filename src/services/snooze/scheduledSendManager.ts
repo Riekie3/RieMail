@@ -7,6 +7,7 @@ import {
 } from "../db/scheduledEmails";
 import { getEmailProvider } from "../email/providerFactory";
 import { buildRawEmail, type EmailAttachment } from "@/utils/emailBuilder";
+import { classifyError } from "@/utils/networkErrors";
 import { getAccount } from "../db/accounts";
 import { createBackgroundChecker } from "../backgroundCheckers";
 
@@ -19,19 +20,6 @@ async function replyHeadersFor(email: DbScheduledEmail): Promise<ReplyHeaders> {
     };
   }
   return getReplyHeaders(email.account_id, email.reply_to_message_id);
-}
-
-/** Whether a failed send is worth trying again later. */
-function isTransientError(message: string): boolean {
-  const lower = message.toLowerCase();
-  // An SMTP 5xx reply is final, unlike an HTTP 5xx status
-  if (lower.includes("permanent error (")) return false;
-  return (
-    /\b5\d{2}\b/.test(message) ||
-    ["transient error (", "connection error", "network", "timeout", "econnrefused"].some(
-      (pattern) => lower.includes(pattern),
-    )
-  );
 }
 
 /**
@@ -83,10 +71,8 @@ async function checkScheduledEmails(): Promise<void> {
       await updateScheduledEmailStatus(email.id, "sent");
     } catch (err) {
       console.error(`Failed to send scheduled email ${email.id}:`, err);
-      // Tauri commands reject with a plain string
-      const message = err instanceof Error ? err.message : String(err);
       // Revert to pending for transient errors (allows retry), mark failed for permanent
-      await updateScheduledEmailStatus(email.id, isTransientError(message) ? "pending" : "failed");
+      await updateScheduledEmailStatus(email.id, classifyError(err).isRetryable ? "pending" : "failed");
     }
   }
 }

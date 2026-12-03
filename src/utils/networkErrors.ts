@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 export type ErrorType = "network" | "auth" | "quota" | "server" | "permanent";
 
 export interface ClassifiedError {
@@ -23,7 +24,11 @@ const NETWORK_PATTERNS = [
   "net::err",
   "tcp connect",
   "tls handshake",
+  "connection error",
 ];
+
+/** SMTP reply codes that mean the server did not accept the login. */
+const SMTP_AUTH_CODES = ["530", "534", "535"];
 
 const AUTH_PATTERNS = [
   "authentication failed",
@@ -37,6 +42,14 @@ export function classifyError(error: unknown): ClassifiedError {
   const message =
     error instanceof Error ? error.message : String(error ?? "Unknown error");
   const lower = message.toLowerCase();
+
+  // SMTP replies come first: unlike an HTTP status, an SMTP 5xx is final and a 4xx is not
+  const smtpReply = lower.match(/\b(permanent|transient) error \((\d{3})\)/);
+  if (smtpReply) {
+    if (smtpReply[1] === "transient") return { type: "server", isRetryable: true, message };
+    const type = SMTP_AUTH_CODES.includes(smtpReply[2]!) ? "auth" : "permanent";
+    return { type, isRetryable: false, message };
+  }
 
   // Check for HTTP status codes in the message
   const statusMatch = lower.match(/\b(4\d{2}|5\d{2})\b/);

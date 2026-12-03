@@ -4,14 +4,23 @@ import { createFakeMessageDb, headerValue } from "@/test/fakeMessageDb";
 import { useAccountStore } from "@/stores/accountStore";
 import type { DbMessage } from "@/services/db/messages";
 import type { Thread } from "@/stores/threadStore";
+import { useComposerStore } from "@/stores/composerStore";
+import { useUIStore } from "@/stores/uiStore";
 import { InlineReply } from "./InlineReply";
 
-const mocks = vi.hoisted(() => ({ getDb: vi.fn(), sendEmail: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  getDb: vi.fn(),
+  sendEmail: vi.fn(),
+  createDraft: vi.fn(),
+  archiveThread: vi.fn(),
+}));
 
 vi.mock("@/services/db/connection", () => ({ getDb: mocks.getDb }));
 vi.mock("@/services/emailActions", () => ({
   sendEmail: mocks.sendEmail,
-  archiveThread: vi.fn(),
+  createDraft: mocks.createDraft,
+  updateDraft: vi.fn(),
+  archiveThread: mocks.archiveThread,
 }));
 vi.mock("@/services/db/contacts", () => ({ upsertContact: vi.fn() }));
 vi.mock("@/services/db/settings", () => ({
@@ -44,6 +53,9 @@ const parent = {
 describe("InlineReply reply headers", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.sendEmail.mockResolvedValue({ success: true });
+    mocks.createDraft.mockResolvedValue({ success: true, data: { draftId: "draft-new" } });
+    useComposerStore.setState({ failedSends: [] });
     Element.prototype.scrollIntoView = vi.fn();
     const db = createFakeMessageDb();
     db.rows.push(parent);
@@ -56,7 +68,7 @@ describe("InlineReply reply headers", () => {
     });
   });
 
-  it("sends the parent's Message-ID, not its local ID", async () => {
+  async function sendReply() {
     render(
       <InlineReply
         thread={{ id: "thread-1" } as Thread}
@@ -71,10 +83,37 @@ describe("InlineReply reply headers", () => {
     });
     await screen.findByText("Cancel");
     fireEvent.keyDown(window, { key: "Enter", ctrlKey: true });
+  }
+
+  it("sends the parent's Message-ID, not its local ID", async () => {
+    await sendReply();
 
     await waitFor(() => expect(mocks.sendEmail).toHaveBeenCalled());
     const raw = mocks.sendEmail.mock.calls[0]![1] as string;
     expect(headerValue(raw, "In-Reply-To")).toBe("<parent@example.com>");
     expect(headerValue(raw, "References")).toBe("<root@example.com> <parent@example.com>");
+  });
+
+  it("keeps a reply that could not be sent", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.sendEmail.mockResolvedValue({ success: false, error: "permanent error (550)" });
+    useUIStore.setState({ sendAndArchive: true });
+
+    await sendReply();
+
+    await waitFor(() => expect(useComposerStore.getState().failedSends).toHaveLength(1));
+    expect(useComposerStore.getState().failedSends[0]).toMatchObject({
+      accountId: "acc",
+      error: "permanent error (550)",
+      message: {
+        mode: "reply",
+        to: ["you@example.com"],
+        subject: "Re: Hello",
+        threadId: "thread-1",
+        inReplyToMessageId: "18c1a2b3",
+        draftId: "draft-new",
+      },
+    });
+    expect(mocks.archiveThread).not.toHaveBeenCalled();
   });
 });

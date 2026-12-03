@@ -16,10 +16,11 @@ import { ScheduleSendDialog } from "./ScheduleSendDialog";
 import { SignatureSelector } from "./SignatureSelector";
 import { TemplatePicker } from "./TemplatePicker";
 import { FromSelector } from "./FromSelector";
-import { useComposerStore } from "@/stores/composerStore";
+import { useComposerStore, type ComposerMessage } from "@/stores/composerStore";
 import { useAccountStore } from "@/stores/accountStore";
 import { useUIStore } from "@/stores/uiStore";
-import { sendEmail, archiveThread, deleteDraft as deleteDraftAction } from "@/services/emailActions";
+import { archiveThread, deleteDraft as deleteDraftAction } from "@/services/emailActions";
+import { deliverMessage } from "@/services/composer/deliverMessage";
 import { buildRawEmail } from "@/utils/emailBuilder";
 import { upsertContact } from "@/services/db/contacts";
 import { getSetting } from "@/services/db/settings";
@@ -37,6 +38,7 @@ import { sanitizeHtml } from "@/utils/sanitize";
 export function Composer() {
   // Individual selectors — only re-render when each specific value changes
   const isOpen = useComposerStore((s) => s.isOpen);
+  const openCount = useComposerStore((s) => s.openCount);
   const mode = useComposerStore((s) => s.mode);
   const to = useComposerStore((s) => s.to);
   const cc = useComposerStore((s) => s.cc);
@@ -142,6 +144,15 @@ export function Composer() {
     },
   });
 
+  // The editor outlives each message: give it the body of the one being opened
+  useEffect(() => {
+    if (!isOpen || !editor) return;
+    const { bodyHtml } = useComposerStore.getState();
+    if (editor.getHTML() !== bodyHtml) {
+      editor.commands.setContent(bodyHtml, { emitUpdate: false });
+    }
+  }, [isOpen, openCount, editor]);
+
   // Load signature, aliases, and templates in parallel when composer opens
   useEffect(() => {
     if (!isOpen || !activeAccountId) return;
@@ -156,7 +167,7 @@ export function Composer() {
       const store = useComposerStore.getState();
 
       // Signature
-      if (sig) {
+      if (sig && !store.isRestored) {
         store.setSignatureHtml(sig.body_html);
         store.setSignatureId(sig.id);
       }
@@ -179,14 +190,14 @@ export function Composer() {
     });
 
     return () => { cancelled = true; };
-  }, [isOpen, activeAccountId]);
+  }, [isOpen, openCount, activeAccountId]);
 
   // Start/stop draft auto-save
   useEffect(() => {
     if (!isOpen || !activeAccountId) return;
     startAutoSave(activeAccountId);
     return () => { stopAutoSave(); };
-  }, [isOpen, activeAccountId]);
+  }, [isOpen, openCount, activeAccountId]);
 
   const handleDragEnter = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -267,19 +278,29 @@ export function Composer() {
     // Get undo send delay
     const delaySetting = await getSetting("undo_send_delay_seconds");
     const delay = parseInt(delaySetting ?? "5", 10) * 1000;
-    const currentDraftId = state.draftId;
+    // Kept as written, without the appended signature, in case the send fails
+    const message: ComposerMessage = {
+      mode: state.mode,
+      to: state.to,
+      cc: state.cc,
+      bcc: state.bcc,
+      subject: state.subject,
+      bodyHtml: editor?.getHTML() ?? "",
+      threadId: state.threadId,
+      inReplyToMessageId: state.inReplyToMessageId,
+      draftId: state.draftId,
+      fromEmail: state.fromEmail,
+      attachments: state.attachments,
+      signatureHtml: state.signatureHtml,
+      signatureId: state.signatureId,
+    };
 
     // Show undo send UI
     state.setUndoSendVisible(true);
 
     const timer = setTimeout(async () => {
       try {
-        await sendEmail(activeAccountId, raw, state.threadId ?? undefined);
-
-        // Delete draft if it was saved
-        if (currentDraftId) {
-          try { await deleteDraftAction(activeAccountId, currentDraftId); } catch { /* ignore */ }
-        }
+        if (!(await deliverMessage(activeAccountId, raw, message))) return;
 
         // Send & archive: remove from inbox if replying to a thread
         if (useUIStore.getState().sendAndArchive && state.threadId) {
@@ -300,7 +321,7 @@ export function Composer() {
 
     state.setUndoSendTimer(timer);
     closeComposer();
-  }, [activeAccountId, activeAccount, closeComposer, getFullHtml]);
+  }, [activeAccountId, activeAccount, closeComposer, editor, getFullHtml]);
 
   const handleSchedule = useCallback(async (scheduledAt: number) => {
     if (!activeAccountId || !activeAccount) return;

@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { classifyError, formatSyncError } from "./networkErrors";
 
 describe("classifyError", () => {
@@ -162,5 +163,25 @@ describe("formatSyncError", () => {
 
   it("passes through short unknown errors unchanged", () => {
     expect(formatSyncError("Something unexpected")).toBe("Something unexpected");
+  });
+});
+
+// Errors as the Rust SMTP command reports them: a string, not an Error
+describe("classifyError with SMTP errors", () => {
+  it.each([
+    ["SMTP send error: permanent error (550): Mailbox unavailable", "permanent"],
+    ["SMTP send error: permanent error (554): Rejected due to network policy", "permanent"],
+    ["SMTP send error: permanent error (535): Authentication failed", "auth"],
+  ])("does not retry: %s", (error, type) => {
+    expect(classifyError(error)).toMatchObject({ type, isRetryable: false });
+  });
+
+  it.each([
+    ["SMTP send error: transient error (451): Local error in processing", "server"],
+    ["SMTP send error: transient error (454): Temporary authentication failure", "server"],
+    ["SMTP send error: Connection error: No such host is known. (os error 11001)", "network"],
+    ["SMTP send error: network error: An existing connection was forcibly closed.", "network"],
+  ])("retries: %s", (error, type) => {
+    expect(classifyError(error)).toMatchObject({ type, isRetryable: true });
   });
 });
