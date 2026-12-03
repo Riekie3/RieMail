@@ -18,9 +18,7 @@ import { getGmailClient } from "@/services/gmail/tokenManager";
 import { useLabelStore } from "@/stores/labelStore";
 import { useSmartFolderStore } from "@/stores/smartFolderStore";
 import { useContextMenuStore } from "@/stores/contextMenuStore";
-import { useComposerStore } from "@/stores/composerStore";
-import { getMessagesForThread } from "@/services/db/messages";
-import { findDraftParentId } from "@/services/composer/replyHeaders";
+import { openSavedDraft } from "@/services/composer/openSavedDraft";
 import { getSmartFolderSearchQuery, mapSmartFolderRows, type SmartFolderRow } from "@/services/search/smartFolderQuery";
 import { getDb } from "@/services/db/connection";
 import { Archive, Trash2, X, Ban, Filter, ChevronRight, Package, FolderSearch } from "lucide-react";
@@ -92,7 +90,6 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
   const openMenu = useContextMenuStore((s) => s.openMenu);
   const multiSelectCount = selectedThreadIds.size;
 
-  const openComposer = useComposerStore((s) => s.openComposer);
   const multiSelectBarRef = useRef<HTMLDivElement>(null);
 
   const handleThreadContextMenu = useCallback((e: React.MouseEvent, threadId: string) => {
@@ -103,50 +100,11 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
   const handleDraftClick = useCallback(async (thread: Thread) => {
     if (!activeAccountId) return;
     try {
-      const messages = await getMessagesForThread(activeAccountId, thread.id);
-      // Get the last message (the draft)
-      const draftMsg = messages[messages.length - 1];
-      if (!draftMsg) return;
-
-      // Look up the Gmail draft ID so auto-save can update the existing draft
-      let draftId: string | null = null;
-      try {
-        const client = await getGmailClient(activeAccountId);
-        const drafts = await client.listDrafts();
-        const match = drafts.find((d) => d.message.id === draftMsg.id);
-        if (match) draftId = match.id;
-      } catch {
-        // If we can't get draft ID, composer will create a new draft on save
-      }
-
-      const to = draftMsg.to_addresses
-        ? draftMsg.to_addresses.split(",").map((a) => a.trim()).filter(Boolean)
-        : [];
-      const cc = draftMsg.cc_addresses
-        ? draftMsg.cc_addresses.split(",").map((a) => a.trim()).filter(Boolean)
-        : [];
-      const bcc = draftMsg.bcc_addresses
-        ? draftMsg.bcc_addresses.split(",").map((a) => a.trim()).filter(Boolean)
-        : [];
-
-      // A reply draft has to stay a reply when it is sent
-      const inReplyToMessageId = await findDraftParentId(activeAccountId, draftMsg.id, messages);
-
-      openComposer({
-        mode: "new",
-        to,
-        cc,
-        bcc,
-        subject: draftMsg.subject ?? "",
-        bodyHtml: draftMsg.body_html ?? draftMsg.body_text ?? "",
-        threadId: thread.id,
-        inReplyToMessageId,
-        draftId,
-      });
+      await openSavedDraft(activeAccountId, thread.id);
     } catch (err) {
       console.error("Failed to open draft:", err);
     }
-  }, [activeAccountId, openComposer]);
+  }, [activeAccountId]);
 
   const handleThreadClick = useCallback((thread: Thread) => {
     if (activeLabel === "drafts") {

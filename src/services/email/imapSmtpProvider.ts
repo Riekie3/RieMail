@@ -115,6 +115,12 @@ function draftMessageId(draftId: string): string {
   return `<draft.${draftId.slice(DRAFT_ID_PREFIX.length)}@riemail.local>`;
 }
 
+/** The draft ID of a draft this app saved, going by its Message-ID. */
+export function draftIdFromMessageId(messageId: string | null): string | null {
+  const token = messageId?.match(/^<?draft\.([\w-]+)@riemail\.local>?$/)?.[1];
+  return token ? `${DRAFT_ID_PREFIX}${token}` : null;
+}
+
 function setMessageId(rawBase64Url: string, messageId: string): string {
   const raw = base64UrlDecode(rawBase64Url);
   const headerEnd = raw.indexOf("\r\n\r\n");
