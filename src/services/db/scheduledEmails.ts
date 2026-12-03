@@ -1,15 +1,21 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { getDb } from "./connection";
 import { getCurrentUnixTimestamp } from "@/utils/timestamp";
 
 export interface DbScheduledEmail {
   id: string;
   account_id: string;
+  /** The address chosen in the composer. Null on emails scheduled before it was saved. */
+  from_email: string | null;
   to_addresses: string;
   cc_addresses: string | null;
   bcc_addresses: string | null;
   subject: string | null;
   body_html: string;
   reply_to_message_id: string | null;
+  /** Read when scheduling: the parent's local ID may no longer exist at send time. */
+  in_reply_to_header: string | null;
+  references_header: string | null;
   thread_id: string | null;
   scheduled_at: number;
   signature_id: string | null;
@@ -39,12 +45,15 @@ export async function getScheduledEmailsForAccount(
 
 export async function insertScheduledEmail(email: {
   accountId: string;
+  fromEmail: string | null;
   toAddresses: string;
   ccAddresses: string | null;
   bccAddresses: string | null;
   subject: string | null;
   bodyHtml: string;
   replyToMessageId: string | null;
+  inReplyToHeader: string | null;
+  referencesHeader: string | null;
   threadId: string | null;
   scheduledAt: number;
   signatureId: string | null;
@@ -52,8 +61,8 @@ export async function insertScheduledEmail(email: {
   const db = await getDb();
   const id = crypto.randomUUID();
   await db.execute(
-    `INSERT INTO scheduled_emails (id, account_id, to_addresses, cc_addresses, bcc_addresses, subject, body_html, reply_to_message_id, thread_id, scheduled_at, signature_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+    `INSERT INTO scheduled_emails (id, account_id, to_addresses, cc_addresses, bcc_addresses, subject, body_html, reply_to_message_id, thread_id, scheduled_at, signature_id, from_email, in_reply_to_header, references_header)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
     [
       id,
       email.accountId,
@@ -66,6 +75,9 @@ export async function insertScheduledEmail(email: {
       email.threadId,
       email.scheduledAt,
       email.signatureId,
+      email.fromEmail,
+      email.inReplyToHeader,
+      email.referencesHeader,
     ],
   );
   return id;

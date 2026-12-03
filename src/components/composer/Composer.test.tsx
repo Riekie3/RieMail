@@ -8,6 +8,7 @@ import { Composer } from "./Composer";
 const mocks = vi.hoisted(() => ({
   getDb: vi.fn(),
   sendEmail: vi.fn(),
+  insertScheduledEmail: vi.fn(),
   windows: [] as { url: string }[],
 }));
 
@@ -16,6 +17,9 @@ vi.mock("@/services/emailActions", () => ({
   sendEmail: mocks.sendEmail,
   archiveThread: vi.fn(),
   deleteDraft: vi.fn(),
+}));
+vi.mock("@/services/db/scheduledEmails", () => ({
+  insertScheduledEmail: mocks.insertScheduledEmail,
 }));
 vi.mock("@/services/db/contacts", () => ({
   upsertContact: vi.fn(),
@@ -88,6 +92,22 @@ describe("Composer reply headers", () => {
     const raw = mocks.sendEmail.mock.calls[0]![1] as string;
     expect(headerValue(raw, "In-Reply-To")).toBe("<parent@example.com>");
     expect(headerValue(raw, "References")).toBe("<root@example.com> <parent@example.com>");
+  });
+
+  it("saves the sender and the parent's headers with a scheduled reply", async () => {
+    useComposerStore.getState().setFromEmail("alias@example.org");
+    render(<Composer />);
+
+    fireEvent.click(screen.getByTitle("Schedule send"));
+    fireEvent.click(screen.getByText("Tomorrow morning"));
+
+    await waitFor(() => expect(mocks.insertScheduledEmail).toHaveBeenCalled());
+    expect(mocks.insertScheduledEmail.mock.calls[0]![0]).toMatchObject({
+      fromEmail: "alias@example.org",
+      replyToMessageId: PARENT_ID,
+      inReplyToHeader: "<parent@example.com>",
+      referencesHeader: "<root@example.com> <parent@example.com>",
+    });
   });
 
   it("tells a pop-out window which account holds the parent", async () => {

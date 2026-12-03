@@ -317,14 +317,20 @@ export function Composer() {
         })))
       : null;
 
+    // Read now: an IMAP parent's local ID changes if it is moved before the send time
+    const replyHeaders = await getReplyHeaders(activeAccountId, state.inReplyToMessageId);
+
     await insertScheduledEmail({
       accountId: activeAccountId,
+      fromEmail: state.fromEmail ?? activeAccount.email,
       toAddresses: state.to.join(", "),
       ccAddresses: state.cc.length > 0 ? state.cc.join(", ") : null,
       bccAddresses: state.bcc.length > 0 ? state.bcc.join(", ") : null,
       subject: state.subject,
       bodyHtml: html,
       replyToMessageId: state.inReplyToMessageId,
+      inReplyToHeader: replyHeaders.inReplyTo ?? null,
+      referencesHeader: replyHeaders.references ?? null,
       threadId: state.threadId,
       scheduledAt,
       signatureId: null,

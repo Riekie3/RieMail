@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { getDb } from "./connection";
 
 const MIGRATIONS = [
@@ -774,6 +775,15 @@ const MIGRATIONS = [
     version: 23,
     description: "Accept self-signed certificates for IMAP/SMTP",
     sql: `ALTER TABLE accounts ADD COLUMN accept_invalid_certs INTEGER DEFAULT 0;`,
+  },
+  {
+    version: 24,
+    description: "Sender and reply headers of scheduled emails",
+    sql: `
+      ALTER TABLE scheduled_emails ADD COLUMN from_email TEXT;
+      ALTER TABLE scheduled_emails ADD COLUMN in_reply_to_header TEXT;
+      ALTER TABLE scheduled_emails ADD COLUMN references_header TEXT;
+    `,
   },
 ];
 
