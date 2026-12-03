@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { getDb } from "./connection";
 
 export interface DbMessage {
@@ -37,6 +38,64 @@ export async function getMessagesForThread(
   const db = await getDb();
   return db.select<DbMessage[]>(
     "SELECT * FROM messages WHERE account_id = $1 AND thread_id = $2 ORDER BY date ASC",
+    [accountId, threadId],
+  );
+}
+
+/** The parts of a message needed to work out its conversation. */
+export type MessageRef = Pick<
+  DbMessage,
+  | "id"
+  | "thread_id"
+  | "subject"
+  | "snippet"
+  | "date"
+  | "message_id_header"
+  | "imap_folder"
+  | "imap_uid"
+>;
+
+const MESSAGE_REF_COLUMNS =
+  "id, thread_id, subject, snippet, date, message_id_header, imap_folder, imap_uid";
+
+/** Find stored messages by local ID or by Message-ID header. May repeat a row. */
+export async function findMessageRefs(
+  accountId: string,
+  ids: string[],
+  messageIdHeaders: string[],
+): Promise<MessageRef[]> {
+  const db = await getDb();
+  const found: MessageRef[] = [];
+  // `+account_id` makes SQLite use the Message-ID index instead of reading
+  // every message in the account. An ORDER BY here would do the same harm.
+  const lookups: [string, string, string[]][] = [
+    ["account_id", "id", ids],
+    ["+account_id", "message_id_header", messageIdHeaders],
+  ];
+  for (const [account, column, values] of lookups) {
+    for (let i = 0; i < values.length; i += 500) {
+      const chunk = values.slice(i, i + 500);
+      const placeholders = chunk.map((_, idx) => `$${idx + 2}`).join(", ");
+      found.push(
+        ...(await db.select<MessageRef[]>(
+          `SELECT ${MESSAGE_REF_COLUMNS} FROM messages
+           WHERE ${account} = $1 AND ${column} IN (${placeholders})`,
+          [accountId, ...chunk],
+        )),
+      );
+    }
+  }
+  return found;
+}
+
+export async function getMessageRefsForThread(
+  accountId: string,
+  threadId: string,
+): Promise<MessageRef[]> {
+  const db = await getDb();
+  return db.select<MessageRef[]>(
+    `SELECT ${MESSAGE_REF_COLUMNS} FROM messages
+     WHERE account_id = $1 AND thread_id = $2 ORDER BY date ASC`,
     [accountId, threadId],
   );
 }

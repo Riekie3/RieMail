@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { getDb } from "./connection";
 
 export interface DbThread {
@@ -165,6 +166,26 @@ export async function getThreadById(
     [accountId, threadId],
   );
   return rows[0];
+}
+
+/** Which of these thread IDs are stored for the account. */
+export async function findExistingThreadIds(
+  accountId: string,
+  threadIds: string[],
+): Promise<Set<string>> {
+  const db = await getDb();
+  const unique = [...new Set(threadIds)];
+  const found = new Set<string>();
+  for (let i = 0; i < unique.length; i += 500) {
+    const chunk = unique.slice(i, i + 500);
+    const placeholders = chunk.map((_, idx) => `$${idx + 2}`).join(", ");
+    const rows = await db.select<{ id: string }[]>(
+      `SELECT id FROM threads WHERE account_id = $1 AND id IN (${placeholders})`,
+      [accountId, ...chunk],
+    );
+    for (const row of rows) found.add(row.id);
+  }
+  return found;
 }
 
 export async function getThreadCountForAccount(accountId: string): Promise<number> {

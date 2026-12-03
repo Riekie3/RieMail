@@ -22,5 +22,6 @@
     }
   },
   "include": ["src"],
-  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx"]
+  // sqliteDatabase.ts is test-only and uses Node APIs.
+  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/test/sqliteDatabase.ts"]
 }
