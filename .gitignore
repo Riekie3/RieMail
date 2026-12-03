@@ -73,7 +73,7 @@ coverage/
 # Packaging Artifacts
 build-dir/
 repo/
-velo-*.tar.gz
+riemail-*.tar.gz
 *.flatpak
 *.rpm
 *.src.rpm

@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { ThreadView } from "../email/ThreadView";
 import { useThreadStore } from "@/stores/threadStore";
 import { useSelectedThreadId } from "@/hooks/useRouteNavigation";
@@ -11,7 +12,7 @@ export function ReadingPane() {
   if (!selectedThread) {
     return (
       <div className="flex-1 flex flex-col bg-bg-primary/50 glass-panel">
-        <EmptyState illustration={ReadingPaneIllustration} title="Velo" subtitle="Select an email to read" />
+        <EmptyState illustration={ReadingPaneIllustration} title="RieMail" subtitle="Select an email to read" />
       </div>
     );
   }

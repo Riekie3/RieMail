@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { useState, useEffect } from "react";
 import type { Thread } from "@/stores/threadStore";
 import { useThreadStore } from "@/stores/threadStore";
@@ -268,7 +269,7 @@ export function ActionBar({ thread, messages, noReply, defaultReplyMode = "reply
           icon={<FolderInput size={15} />}
           onClick={() => {
             if (!activeAccountId) return;
-            window.dispatchEvent(new CustomEvent("velo-move-to-folder", { detail: { threadIds: [thread.id] } }));
+            window.dispatchEvent(new CustomEvent("riemail-move-to-folder", { detail: { threadIds: [thread.id] } }));
           }}
           title="Move to folder (v)"
         />

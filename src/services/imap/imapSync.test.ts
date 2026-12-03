@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // vi.mock() calls are hoisted — must use inline factories, not external references
@@ -147,7 +148,7 @@ describe("imapMessageToParsedMessage", () => {
     const msg = createMockImapMessage({ message_id: null });
     const { threadable } = imapMessageToParsedMessage(msg, "acc-1", "INBOX");
 
-    expect(threadable.messageId).toBe("synthetic-acc-1-INBOX-42@velo.local");
+    expect(threadable.messageId).toBe("synthetic-acc-1-INBOX-42@riemail.local");
   });
 
   it("converts attachments correctly", () => {

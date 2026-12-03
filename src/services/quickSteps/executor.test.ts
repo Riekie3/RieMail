@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
 // Mock emailActions
@@ -170,7 +171,7 @@ describe("executeQuickStep", () => {
     expect(result.success).toBe(true);
     expect(dispatchSpy).toHaveBeenCalledWith(
       expect.objectContaining({
-        type: "velo-inline-reply",
+        type: "riemail-inline-reply",
         detail: { threadId: "t1", accountId: "acct-1", mode: "reply" },
       }),
     );
@@ -225,7 +226,7 @@ describe("executeQuickStep", () => {
 
     expect(result.success).toBe(true);
     expect(setThreadCategory).toHaveBeenCalledWith("acct-1", "t1", "Promotions", true);
-    expect(dispatchSpy).toHaveBeenCalledWith(expect.objectContaining({ type: "velo-sync-done" }));
+    expect(dispatchSpy).toHaveBeenCalledWith(expect.objectContaining({ type: "riemail-sync-done" }));
 
     dispatchSpy.mockRestore();
   });

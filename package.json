@@ -1,5 +1,5 @@
 {
-  "name": "velo",
+  "name": "riemail",
   "version": "0.4.21",
   "private": true,
   "license": "Apache-2.0",
@@ -10,9 +10,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "tauri": "tauri",
-    "dev:landing": "npm run dev --prefix landing",
-    "flatpak": "flatpak-builder --force-clean --user --install --install-deps-from=flathub build-dir com.velomail.app.yml"
+    "tauri": "tauri"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.74.0",

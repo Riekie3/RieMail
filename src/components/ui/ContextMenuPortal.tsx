@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { useState, useEffect } from "react";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
 import { useContextMenuStore } from "@/stores/contextMenuStore";
@@ -530,7 +531,7 @@ function ThreadMenu({
       icon: FolderInput,
       shortcut: "v",
       action: () => {
-        window.dispatchEvent(new CustomEvent("velo-move-to-folder", { detail: { threadIds: [...targetIds] } }));
+        window.dispatchEvent(new CustomEvent("riemail-move-to-folder", { detail: { threadIds: [...targetIds] } }));
       },
     },
     {
@@ -544,7 +545,7 @@ function ThreadMenu({
           for (const id of targetIds) {
             await setThreadCategory(activeAccountId, id, cat, true);
           }
-          window.dispatchEvent(new Event("velo-sync-done"));
+          window.dispatchEvent(new Event("riemail-sync-done"));
         },
       })),
     },
@@ -714,7 +715,7 @@ function MessageMenu({
             icon: Code,
             action: () => {
               window.dispatchEvent(
-                new CustomEvent("velo-view-raw-message", {
+                new CustomEvent("riemail-view-raw-message", {
                   detail: { messageId, accountId },
                 }),
               );

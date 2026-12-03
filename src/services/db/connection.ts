@@ -1,10 +1,11 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import Database from "@tauri-apps/plugin-sql";
 
 let db: Database | null = null;
 
 export async function getDb(): Promise<Database> {
   if (!db) {
-    db = await Database.load("sqlite:velo.db");
+    db = await Database.load("sqlite:riemail.db");
   }
   return db;
 }

@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { getDb } from "../db/connection";
 import {
   getPendingFollowUpReminders,
@@ -47,7 +48,7 @@ async function checkFollowUpReminders(): Promise<void> {
   }
 
   // Refresh UI
-  window.dispatchEvent(new Event("velo-sync-done"));
+  window.dispatchEvent(new Event("riemail-sync-done"));
 }
 
 const followUpChecker = createBackgroundChecker("FollowUp", checkFollowUpReminders);

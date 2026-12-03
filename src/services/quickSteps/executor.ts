@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import type { QuickStep, QuickStepAction, QuickStepExecutionResult } from "./types";
 import { ACTION_TYPE_METADATA } from "./types";
 import { archiveThread, trashThread, markThreadRead, starThread, spamThread, addThreadLabel, removeThreadLabel } from "../emailActions";
@@ -94,13 +95,13 @@ async function executeSingleAction(
         await Promise.all(threadIds.map((id) =>
           setThreadCategory(accountId, id, action.params!.category!, true),
         ));
-        window.dispatchEvent(new Event("velo-sync-done"));
+        window.dispatchEvent(new Event("riemail-sync-done"));
       }
       break;
 
     case "reply":
       window.dispatchEvent(
-        new CustomEvent("velo-inline-reply", {
+        new CustomEvent("riemail-inline-reply", {
           detail: { threadId: threadIds[0], accountId, mode: "reply" },
         }),
       );
@@ -108,7 +109,7 @@ async function executeSingleAction(
 
     case "replyAll":
       window.dispatchEvent(
-        new CustomEvent("velo-inline-reply", {
+        new CustomEvent("riemail-inline-reply", {
           detail: { threadId: threadIds[0], accountId, mode: "replyAll" },
         }),
       );
@@ -116,7 +117,7 @@ async function executeSingleAction(
 
     case "forward":
       window.dispatchEvent(
-        new CustomEvent("velo-inline-reply", {
+        new CustomEvent("riemail-inline-reply", {
           detail: { threadId: threadIds[0], accountId, mode: "forward" },
         }),
       );

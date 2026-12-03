@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { generateVEvent, parseVEvent } from "./icalHelper";
 import type { CreateEventInput } from "./types";
 
@@ -24,7 +25,7 @@ describe("generateVEvent", () => {
 
     expect(result).toContain("BEGIN:VCALENDAR");
     expect(result).toContain("VERSION:2.0");
-    expect(result).toContain("PRODID:-//Velo Mail//CalDAV Client//EN");
+    expect(result).toContain("PRODID:-//Rie Sources//RieMail//EN");
     expect(result).toContain("BEGIN:VEVENT");
     expect(result).toContain("UID:test-uuid-1234");
     expect(result).toContain("SUMMARY:Team Meeting");

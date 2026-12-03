@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { useEffect, useState, useCallback, useRef } from "react";
 import { Outlet } from "@tanstack/react-router";
 import { Sidebar } from "./components/layout/Sidebar";
@@ -157,15 +158,15 @@ export default function App() {
       const detail = (e as CustomEvent<{ threadIds: string[] }>).detail;
       setMoveToFolderState({ open: true, threadIds: detail.threadIds });
     };
-    window.addEventListener("velo-toggle-command-palette", togglePalette);
-    window.addEventListener("velo-toggle-shortcuts-help", toggleHelp);
-    window.addEventListener("velo-toggle-ask-inbox", toggleAskInbox);
-    window.addEventListener("velo-move-to-folder", handleMoveToFolder);
+    window.addEventListener("riemail-toggle-command-palette", togglePalette);
+    window.addEventListener("riemail-toggle-shortcuts-help", toggleHelp);
+    window.addEventListener("riemail-toggle-ask-inbox", toggleAskInbox);
+    window.addEventListener("riemail-move-to-folder", handleMoveToFolder);
     return () => {
-      window.removeEventListener("velo-toggle-command-palette", togglePalette);
-      window.removeEventListener("velo-toggle-shortcuts-help", toggleHelp);
-      window.removeEventListener("velo-toggle-ask-inbox", toggleAskInbox);
-      window.removeEventListener("velo-move-to-folder", handleMoveToFolder);
+      window.removeEventListener("riemail-toggle-command-palette", togglePalette);
+      window.removeEventListener("riemail-toggle-shortcuts-help", toggleHelp);
+      window.removeEventListener("riemail-toggle-ask-inbox", toggleAskInbox);
+      window.removeEventListener("riemail-move-to-folder", handleMoveToFolder);
     };
   }, []);
 
@@ -401,7 +402,7 @@ export default function App() {
       } else if (status === "done") {
         setSyncStatus("Sync complete");
         setTimeout(() => setSyncStatus(null), 2_000);
-        window.dispatchEvent(new Event("velo-sync-done"));
+        window.dispatchEvent(new Event("riemail-sync-done"));
         updateBadgeCount();
 
         // Backfill uncategorized threads after first successful sync
@@ -414,7 +415,7 @@ export default function App() {
       } else if (status === "error") {
         setSyncStatus(error ? `Sync failed: ${formatSyncError(error)}` : "Sync failed");
         // Still dispatch sync-done so the UI refreshes with any partially stored data
-        window.dispatchEvent(new Event("velo-sync-done"));
+        window.dispatchEvent(new Event("riemail-sync-done"));
         // Auto-clear the error after 8 seconds
         setTimeout(() => setSyncStatus(null), 8_000);
       }

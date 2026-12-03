@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { getGmailClient } from "./tokenManager";
 import { initialSync, deltaSync, type SyncProgress } from "./sync";
 import { getAccount, clearAccountHistoryId } from "../db/accounts";
@@ -199,7 +200,7 @@ async function syncCalendarForAccount(accountId: string): Promise<void> {
     }
 
     // Emit event for UI update
-    window.dispatchEvent(new CustomEvent("velo-calendar-sync-done"));
+    window.dispatchEvent(new CustomEvent("riemail-calendar-sync-done"));
   } catch (err) {
     console.warn(`[syncManager] Calendar sync failed for account ${accountId}:`, err);
   }

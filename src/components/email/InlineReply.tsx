@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -111,8 +112,8 @@ export function InlineReply({ thread, messages, accountId, noReply, onSent }: In
         activateMode(detail.mode);
       }
     };
-    window.addEventListener("velo-inline-reply", handler);
-    return () => window.removeEventListener("velo-inline-reply", handler);
+    window.addEventListener("riemail-inline-reply", handler);
+    return () => window.removeEventListener("riemail-inline-reply", handler);
   }, [activateMode]);
 
   // Scroll into view when activated

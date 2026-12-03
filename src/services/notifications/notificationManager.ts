@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import {
   isPermissionGranted,
   requestPermission,
@@ -136,7 +137,7 @@ export function queueNewEmailNotification(
       });
     } else if (pendingCount > 1) {
       sendNotification({
-        title: "Velo",
+        title: "RieMail",
         body: `${pendingCount} new emails`,
         actionTypeId: "email",
       });

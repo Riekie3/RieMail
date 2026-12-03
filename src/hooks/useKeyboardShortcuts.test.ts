@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // Mock dependencies needed for the hook to mount and dispatch events.
@@ -77,11 +78,11 @@ describe("useKeyboardShortcuts", () => {
     vi.clearAllMocks();
   });
 
-  it("dispatches velo-toggle-ask-inbox when 'i' is pressed", () => {
+  it("dispatches riemail-toggle-ask-inbox when 'i' is pressed", () => {
     renderHook(() => useKeyboardShortcuts());
 
     const listener = vi.fn();
-    window.addEventListener("velo-toggle-ask-inbox", listener);
+    window.addEventListener("riemail-toggle-ask-inbox", listener);
 
     window.dispatchEvent(
       new KeyboardEvent("keydown", { key: "i", bubbles: true }),
@@ -89,14 +90,14 @@ describe("useKeyboardShortcuts", () => {
 
     expect(listener).toHaveBeenCalledTimes(1);
 
-    window.removeEventListener("velo-toggle-ask-inbox", listener);
+    window.removeEventListener("riemail-toggle-ask-inbox", listener);
   });
 
-  it("dispatches velo-toggle-command-palette when '/' is pressed", () => {
+  it("dispatches riemail-toggle-command-palette when '/' is pressed", () => {
     renderHook(() => useKeyboardShortcuts());
 
     const listener = vi.fn();
-    window.addEventListener("velo-toggle-command-palette", listener);
+    window.addEventListener("riemail-toggle-command-palette", listener);
 
     window.dispatchEvent(
       new KeyboardEvent("keydown", { key: "/", bubbles: true }),
@@ -104,14 +105,14 @@ describe("useKeyboardShortcuts", () => {
 
     expect(listener).toHaveBeenCalledTimes(1);
 
-    window.removeEventListener("velo-toggle-command-palette", listener);
+    window.removeEventListener("riemail-toggle-command-palette", listener);
   });
 
-  it("dispatches velo-toggle-shortcuts-help when '?' is pressed", () => {
+  it("dispatches riemail-toggle-shortcuts-help when '?' is pressed", () => {
     renderHook(() => useKeyboardShortcuts());
 
     const listener = vi.fn();
-    window.addEventListener("velo-toggle-shortcuts-help", listener);
+    window.addEventListener("riemail-toggle-shortcuts-help", listener);
 
     window.dispatchEvent(
       new KeyboardEvent("keydown", { key: "?", shiftKey: true, bubbles: true }),
@@ -119,6 +120,6 @@ describe("useKeyboardShortcuts", () => {
 
     expect(listener).toHaveBeenCalledTimes(1);
 
-    window.removeEventListener("velo-toggle-shortcuts-help", listener);
+    window.removeEventListener("riemail-toggle-shortcuts-help", listener);
   });
 });

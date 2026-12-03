@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { getDb } from "../db/connection";
 import { withTransaction } from "../db/connection";
 import { getCurrentUnixTimestamp } from "@/utils/timestamp";
@@ -37,7 +38,7 @@ async function checkSnoozedThreads(): Promise<void> {
     });
 
     // Notify the UI to refresh
-    window.dispatchEvent(new Event("velo-sync-done"));
+    window.dispatchEvent(new Event("riemail-sync-done"));
   }
 }
 

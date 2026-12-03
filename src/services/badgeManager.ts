@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { getUnreadInboxCount } from "./db/threads";
@@ -16,7 +17,7 @@ export async function updateBadgeCount(): Promise<void> {
       // badge count may not be supported on all platforms
     }
 
-    const tooltip = count > 0 ? `Velo - ${count} unread` : "Velo";
+    const tooltip = count > 0 ? `RieMail - ${count} unread` : "RieMail";
     try {
       await invoke("set_tray_tooltip", { tooltip });
     } catch {

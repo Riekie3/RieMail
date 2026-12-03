@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeFile } from "@tauri-apps/plugin-fs";
@@ -133,8 +134,8 @@ export function AttachmentLibrary() {
     const handler = () => {
       if (accountId) loadData(accountId);
     };
-    window.addEventListener("velo-sync-done", handler);
-    return () => window.removeEventListener("velo-sync-done", handler);
+    window.addEventListener("riemail-sync-done", handler);
+    return () => window.removeEventListener("riemail-sync-done", handler);
   }, [accountId, loadData]);
 
   const filtered = useMemo(() => {

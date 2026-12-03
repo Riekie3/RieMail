@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import type { CalendarEventData, CreateEventInput, UpdateEventInput } from "./types";
 
 /**
@@ -10,7 +11,7 @@ export function generateVEvent(event: CreateEventInput | UpdateEventInput, uid?:
   const lines: string[] = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
-    "PRODID:-//Velo Mail//CalDAV Client//EN",
+    "PRODID:-//Rie Sources//RieMail//EN",
     "BEGIN:VEVENT",
     `UID:${eventUid}`,
     `DTSTAMP:${now}`,

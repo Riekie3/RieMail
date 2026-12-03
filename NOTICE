@@ -1,0 +1,11 @@
+RieMail
+Copyright 2026 Rie Sources
+
+RieMail is a modified version of Velo (https://github.com/avihaymenahem/velo),
+Copyright 2025 Velo Mail, licensed under the Apache License, Version 2.0.
+
+Changes made for RieMail include renaming, new branding and icons, a new
+application identifier, and Windows-only release files. The git history of
+this repository records the changed files.
+
+RieMail is not affiliated with or endorsed by the authors of Velo.

@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import {
   getBundleRules,
   releaseHeldThreads,
@@ -54,7 +55,7 @@ async function checkBundleDelivery(): Promise<void> {
         if (released > 0) {
           await updateLastDelivered(account.id, rule.category);
           // Refresh UI
-          window.dispatchEvent(new Event("velo-sync-done"));
+          window.dispatchEvent(new Event("riemail-sync-done"));
         }
       }
     }

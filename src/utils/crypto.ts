@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 /**
  * Application-level AES-GCM encryption using a device-derived key.
  * Key is randomly generated on first launch and stored in a separate file
@@ -6,7 +7,7 @@
 
 import { exists, readTextFile, writeTextFile, mkdir, BaseDirectory } from "@tauri-apps/plugin-fs";
 
-const KEY_FILE_NAME = "velo.key";
+const KEY_FILE_NAME = "riemail.key";
 const ALGORITHM = "AES-GCM";
 const KEY_LENGTH = 256;
 const IV_LENGTH = 12;

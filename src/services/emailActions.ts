@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { useUIStore } from "@/stores/uiStore";
 import { useThreadStore } from "@/stores/threadStore";
 import { getEmailProvider } from "@/services/email/providerFactory";
@@ -496,7 +497,7 @@ export async function sendEmail(
 
   // Notify the UI to refresh (so sent message appears in Sent folder)
   if (result.success) {
-    window.dispatchEvent(new Event("velo-sync-done"));
+    window.dispatchEvent(new Event("riemail-sync-done"));
   }
 
   return result;

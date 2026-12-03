@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { useState } from "react";
 import { Mail, Calendar } from "lucide-react";
 import { startOAuthFlow } from "@/services/gmail/auth";
@@ -109,7 +110,7 @@ export function AddAccount({ onClose, onSuccess }: AddAccountProps) {
       <Modal isOpen={true} onClose={onClose} title="Add Gmail Account" width="w-full max-w-md">
         <div className="p-4">
           <p className="text-text-secondary text-sm mb-6">
-            Sign in with your Google account to connect it to Velo.
+            Sign in with your Google account to connect it to RieMail.
           </p>
 
           {error && (
