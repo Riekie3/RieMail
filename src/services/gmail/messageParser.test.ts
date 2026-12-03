@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { describe, it, expect } from "vitest";
 import { parseGmailMessage } from "./messageParser";
 import { createMockGmailMessage } from "@/test/mocks";
@@ -13,6 +14,21 @@ describe("parseGmailMessage", () => {
     expect(parsed.subject).toBe("Test Subject");
     expect(parsed.snippet).toBe("Hello this is a test");
     expect(parsed.rawSize).toBe(1024);
+  });
+
+  it("should keep the headers needed to reply in the same conversation", () => {
+    const msg = createMockGmailMessage();
+    msg.payload.headers.push(
+      { name: "Message-Id", value: "<c@mail.gmail.com>" },
+      { name: "References", value: "<a@x> <b@x>" },
+      { name: "In-Reply-To", value: "<b@x>" },
+    );
+
+    const parsed = parseGmailMessage(msg);
+
+    expect(parsed.messageIdHeader).toBe("<c@mail.gmail.com>");
+    expect(parsed.referencesHeader).toBe("<a@x> <b@x>");
+    expect(parsed.inReplyToHeader).toBe("<b@x>");
   });
 
   it("should detect unread status from UNREAD label", () => {

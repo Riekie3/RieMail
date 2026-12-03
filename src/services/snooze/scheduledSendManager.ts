@@ -1,3 +1,5 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
+import { getReplyHeaders } from "../composer/replyHeaders";
 import {
   getPendingScheduledEmails,
   updateScheduledEmailStatus,
@@ -47,6 +49,7 @@ async function checkScheduledEmails(): Promise<void> {
           : undefined,
         subject: email.subject ?? "",
         htmlBody: email.body_html,
+        ...(await getReplyHeaders(email.account_id, email.reply_to_message_id)),
         threadId: email.thread_id ?? undefined,
         attachments,
       });

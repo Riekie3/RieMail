@@ -28,6 +28,7 @@ import { getDefaultSignature } from "@/services/db/signatures";
 import { getAliasesForAccount, mapDbAlias, type SendAsAlias } from "@/services/db/sendAsAliases";
 import { resolveFromAddress } from "@/utils/resolveFromAddress";
 import { startAutoSave, stopAutoSave } from "@/services/composer/draftAutoSave";
+import { getReplyHeaders } from "@/services/composer/replyHeaders";
 import { getTemplatesForAccount, type DbTemplate } from "@/services/db/templates";
 import { readFileAsBase64 } from "@/utils/fileUtils";
 import { interpolateVariables } from "@/utils/templateVariables";
@@ -244,6 +245,7 @@ export function Composer() {
 
     const html = getFullHtml();
     const senderEmail = state.fromEmail ?? activeAccount.email;
+    const replyHeaders = await getReplyHeaders(activeAccountId, state.inReplyToMessageId);
     const raw = buildRawEmail({
       from: senderEmail,
       to: state.to,
@@ -251,7 +253,7 @@ export function Composer() {
       bcc: state.bcc.length > 0 ? state.bcc : undefined,
       subject: state.subject,
       htmlBody: html,
-      inReplyTo: state.inReplyToMessageId ?? undefined,
+      ...replyHeaders,
       threadId: state.threadId ?? undefined,
       attachments: state.attachments.length > 0
         ? state.attachments.map((a) => ({
@@ -378,6 +380,7 @@ export function Composer() {
       const params = new URLSearchParams();
       params.set("compose", "true");
       params.set("mode", state.mode);
+      if (activeAccountId) params.set("accountId", activeAccountId);
       if (state.to.length > 0) params.set("to", state.to.join(","));
       if (state.cc.length > 0) params.set("cc", state.cc.join(","));
       if (state.bcc.length > 0) params.set("bcc", state.bcc.join(","));
@@ -410,7 +413,7 @@ export function Composer() {
     } catch (err) {
       console.error("Failed to pop out composer:", err);
     }
-  }, [editor, closeComposer]);
+  }, [activeAccountId, editor, closeComposer]);
 
   const isFullpage = viewMode === "fullpage";
 

@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import type { GmailMessage, GmailMessagePart, GmailHeader } from "./client";
 import { parseAuthenticationResults } from "./authParser";
 
@@ -34,6 +35,10 @@ export interface ParsedMessage {
   listUnsubscribe: string | null;
   listUnsubscribePost: string | null;
   authResults: string | null;
+  /** Threading headers. IMAP sync keeps these on its own message type. */
+  messageIdHeader?: string | null;
+  referencesHeader?: string | null;
+  inReplyToHeader?: string | null;
 }
 
 export function parseGmailMessage(msg: GmailMessage): ParsedMessage {
@@ -70,6 +75,9 @@ export function parseGmailMessage(msg: GmailMessage): ParsedMessage {
     listUnsubscribe: getHeader(headers, "List-Unsubscribe"),
     listUnsubscribePost: getHeader(headers, "List-Unsubscribe-Post"),
     authResults: authResult ? JSON.stringify(authResult) : null,
+    messageIdHeader: getHeader(headers, "Message-ID"),
+    referencesHeader: getHeader(headers, "References"),
+    inReplyToHeader: getHeader(headers, "In-Reply-To"),
   };
 }
 

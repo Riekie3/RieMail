@@ -1,4 +1,6 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { useComposerStore } from "@/stores/composerStore";
+import { getReplyHeaders } from "./replyHeaders";
 import { createDraft as createDraftAction, updateDraft as updateDraftAction } from "@/services/emailActions";
 import { buildRawEmail } from "@/utils/emailBuilder";
 import { useAccountStore } from "@/stores/accountStore";
@@ -25,11 +27,17 @@ async function saveDraft(): Promise<void> {
   state.setIsSaving(true);
 
   try {
+    const session = unsubscribe;
+    const replyHeaders = await getReplyHeaders(accountId, state.inReplyToMessageId);
+    // The message may have been sent or discarded while the headers were read
+    if (unsubscribe !== session) return;
+
     const raw = buildRawEmail({
       from: account.email,
       to: state.to.length > 0 ? state.to : [""],
       subject: state.subject,
       htmlBody: state.bodyHtml,
+      ...replyHeaders,
       threadId: state.threadId ?? undefined,
       attachments: state.attachments.length > 0
         ? state.attachments.map((a) => ({

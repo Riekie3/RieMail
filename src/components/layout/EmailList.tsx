@@ -20,6 +20,7 @@ import { useSmartFolderStore } from "@/stores/smartFolderStore";
 import { useContextMenuStore } from "@/stores/contextMenuStore";
 import { useComposerStore } from "@/stores/composerStore";
 import { getMessagesForThread } from "@/services/db/messages";
+import { findDraftParentId } from "@/services/composer/replyHeaders";
 import { getSmartFolderSearchQuery, mapSmartFolderRows, type SmartFolderRow } from "@/services/search/smartFolderQuery";
 import { getDb } from "@/services/db/connection";
 import { Archive, Trash2, X, Ban, Filter, ChevronRight, Package, FolderSearch } from "lucide-react";
@@ -128,6 +129,9 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
         ? draftMsg.bcc_addresses.split(",").map((a) => a.trim()).filter(Boolean)
         : [];
 
+      // A reply draft has to stay a reply when it is sent
+      const inReplyToMessageId = await findDraftParentId(activeAccountId, draftMsg.id, messages);
+
       openComposer({
         mode: "new",
         to,
@@ -136,6 +140,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
         subject: draftMsg.subject ?? "",
         bodyHtml: draftMsg.body_html ?? draftMsg.body_text ?? "",
         threadId: thread.id,
+        inReplyToMessageId,
         draftId,
       });
     } catch (err) {

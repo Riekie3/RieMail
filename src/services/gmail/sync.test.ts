@@ -1,6 +1,8 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { deltaSync } from "./sync";
 import { GmailClient } from "./client";
+import { upsertMessage } from "../db/messages";
 
 // Mock all DB modules
 vi.mock("../db/threads", () => ({
@@ -76,6 +78,9 @@ vi.mock("./messageParser", () => ({
     internalDate: "1704067200000",
     hasAttachments: false,
     attachments: [],
+    messageIdHeader: `<${msg.id}@mail.gmail.com>`,
+    referencesHeader: "<root@x>",
+    inReplyToHeader: "<root@x>",
   }),
 }));
 
@@ -105,6 +110,24 @@ function createMockClient(historyItems: unknown[]): GmailClient {
     ),
   } as unknown as GmailClient;
 }
+
+describe("deltaSync stored headers", () => {
+  it("stores the headers needed to reply in the same conversation", async () => {
+    const client = createMockClient([
+      { id: "100", messagesAdded: [{ message: { id: "msg-t9", threadId: "t9", labelIds: [] } }] },
+    ]);
+
+    await deltaSync(client, "account-1", "99");
+
+    expect(upsertMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messageIdHeader: "<msg-t9@mail.gmail.com>",
+        referencesHeader: "<root@x>",
+        inReplyToHeader: "<root@x>",
+      }),
+    );
+  });
+});
 
 describe("deltaSync notifications", () => {
   beforeEach(() => {

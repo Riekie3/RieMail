@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { describe, it, expect } from "vitest";
 import { buildRawEmail } from "./emailBuilder";
 
@@ -67,6 +68,21 @@ describe("emailBuilder", () => {
     const decoded = decodeBase64Url(raw);
     expect(decoded).toContain("In-Reply-To: <msg-id@gmail.com>");
     expect(decoded).toContain("References: <msg-id@gmail.com>");
+  });
+
+  it("folds a long References header so no line exceeds the mail limit", () => {
+    const ids = Array.from({ length: 40 }, (_, i) => `<message-number-${i}@mail.example.com>`);
+    const raw = buildRawEmail({
+      from: "sender@example.com",
+      to: ["to@example.com"],
+      subject: "Re: Test",
+      htmlBody: "<p>Reply</p>",
+      references: ids.join(" "),
+    });
+
+    const decoded = decodeBase64Url(raw);
+    expect(Math.max(...decoded.split("\r\n").map((l) => l.length))).toBeLessThanOrEqual(998);
+    expect(decoded.replace(/\r\n /g, " ")).toContain(`References: ${ids.join(" ")}\r\n`);
   });
 
   it("generates plain text from HTML", () => {

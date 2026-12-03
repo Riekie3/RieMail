@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { useEffect, useState } from "react";
 import { Composer } from "./components/composer/Composer";
 import { UndoSendToast } from "./components/composer/UndoSendToast";
@@ -53,7 +54,8 @@ export default function ComposerWindow() {
           isActive: a.is_active === 1,
           provider: a.provider,
         }));
-        setAccounts(mapped);
+        // Stay on the account the composer was popped out from
+        setAccounts(mapped, params.get("accountId"));
 
         // Initialize Gmail clients
         await initializeClients();

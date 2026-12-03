@@ -121,7 +121,8 @@ export function buildRawEmail(draft: EmailDraft): string {
     lines.push(`In-Reply-To: ${draft.inReplyTo}`);
   }
   if (draft.references) {
-    lines.push(`References: ${draft.references}`);
+    // One ID per line: a long conversation would otherwise exceed the line limit
+    lines.push(`References: ${draft.references.trim().split(/\s+/).join("\r\n ")}`);
   }
 
   const { html: processedHtml, images: inlineImages } = extractInlineImages(draft.htmlBody);
