@@ -53,10 +53,12 @@ export type MessageRef = Pick<
   | "message_id_header"
   | "imap_folder"
   | "imap_uid"
+  | "is_read"
+  | "is_starred"
 >;
 
 const MESSAGE_REF_COLUMNS =
-  "id, thread_id, subject, snippet, date, message_id_header, imap_folder, imap_uid";
+  "id, thread_id, subject, snippet, date, message_id_header, imap_folder, imap_uid, is_read, is_starred";
 
 /** Find stored messages by local ID or by Message-ID header. May repeat a row. */
 export async function findMessageRefs(
@@ -86,6 +88,26 @@ export async function findMessageRefs(
     }
   }
   return found;
+}
+
+export async function getImapUidsForFolder(
+  accountId: string,
+  folder: string,
+): Promise<{ id: string; imap_uid: number }[]> {
+  const db = await getDb();
+  return db.select<{ id: string; imap_uid: number }[]>(
+    "SELECT id, imap_uid FROM messages WHERE account_id = $1 AND imap_folder = $2 AND imap_uid IS NOT NULL",
+    [accountId, folder],
+  );
+}
+
+/** For a renumbered folder: its stored UIDs no longer name the same messages. */
+export async function clearImapUids(accountId: string, folder: string): Promise<void> {
+  const db = await getDb();
+  await db.execute("UPDATE messages SET imap_uid = NULL WHERE account_id = $1 AND imap_folder = $2", [
+    accountId,
+    folder,
+  ]);
 }
 
 export async function getMessageRefsForThread(

@@ -26,6 +26,7 @@ vi.mock("../db/accounts", () => ({
 }));
 
 import { imapInitialSync, imapDeltaSync } from "./imapSync";
+import { forgetMissingMessages } from "./deltaStore";
 import {
   imapListFolders,
   imapFetchMessages,
@@ -57,10 +58,16 @@ type Folder = "INBOX" | "Sent" | "Trash";
 let mailboxes: Record<string, ImapMessage[]> = {};
 let uidvalidity = 1;
 let nextUid = 1;
+/** Folders whose full listing the server fails to give. */
+let unlisted = new Set<string>();
+
+function deleteOnServer(msg: ImapMessage): void {
+  mailboxes[msg.folder] = mailboxes[msg.folder]!.filter((m) => m.uid !== msg.uid);
+}
 
 /** What another mail app does when you move a message: new folder, new UID. */
 function moveOnServer(msg: ImapMessage, to: Folder): ImapMessage {
-  mailboxes[msg.folder] = mailboxes[msg.folder]!.filter((m) => m.uid !== msg.uid);
+  deleteOnServer(msg);
   return deliver(to, { ...msg, uid: nextUid, folder: to });
 }
 
@@ -87,6 +94,8 @@ beforeEach(async () => {
   mailboxes = { INBOX: [], Sent: [], Trash: [] };
   uidvalidity = 1;
   nextUid = 1;
+  unlisted = new Set();
+  forgetMissingMessages();
 
   const db = await getDb();
   await db.execute("DELETE FROM accounts");
@@ -128,6 +137,10 @@ beforeEach(async () => {
       uidvalidity,
       new_uids: mailboxes[r.folder]!.filter((m) => m.uid > r.last_uid).map((m) => m.uid),
       uidvalidity_changed: r.uidvalidity !== uidvalidity,
+      all_uids:
+        r.uidvalidity !== uidvalidity || unlisted.has(r.folder)
+          ? null
+          : mailboxes[r.folder]!.map((m) => m.uid),
     })),
   );
 });
@@ -493,6 +506,17 @@ describe("imapDeltaSync — mail sent from RieMail", () => {
     return localId;
   }
 
+  it("keeps the local copy while the server copy has not arrived", async () => {
+    deliver("INBOX", { subject: "Unrelated" });
+    await imapInitialSync(ACCOUNT);
+    const localId = await saveLocalSentCopy("", "sent-0@example.com", true);
+
+    await imapDeltaSync(ACCOUNT);
+    await imapDeltaSync(ACCOUNT);
+
+    expect((await threads()).map((t) => t.id)).toContain(localId);
+  });
+
   it("replaces the local copy with the server copy of a new message", async () => {
     deliver("INBOX", { subject: "Unrelated" });
     await imapInitialSync(ACCOUNT);
@@ -548,5 +572,218 @@ describe("imapDeltaSync — mail sent from RieMail", () => {
       is_read: 0,
       labels: ["INBOX", "SENT", "UNREAD"],
     });
+  });
+});
+
+describe("imapDeltaSync — mail deleted on the server", () => {
+  /** A message is removed once a second sync still cannot find it. */
+  async function syncTwice() {
+    await imapDeltaSync(ACCOUNT);
+    await imapDeltaSync(ACCOUNT);
+  }
+
+  const ATTACHMENT = {
+    part_id: "2",
+    filename: "plan.pdf",
+    mime_type: "application/pdf",
+    size: 10,
+    content_id: null,
+    is_inline: false,
+  };
+
+  async function threeMessages(overrides: Partial<ImapMessage>) {
+    const { first, answer } = await syncConversation();
+    const reply = replyTo(answer, `${first.message_id} ${answer.message_id}`, overrides);
+    await imapDeltaSync(ACCOUNT);
+    return { first, answer, reply };
+  }
+
+  it("removes a conversation whose only message is gone", async () => {
+    const only = deliver("INBOX", {});
+    await imapInitialSync(ACCOUNT);
+    deleteOnServer(only);
+
+    await syncTwice();
+
+    expect(await threads()).toEqual([]);
+  });
+
+  it("waits for a second sync before removing anything", async () => {
+    const only = deliver("INBOX", {});
+    await imapInitialSync(ACCOUNT);
+    deleteOnServer(only);
+
+    await imapDeltaSync(ACCOUNT);
+
+    expect((await threads())[0]).toMatchObject({ message_count: 1 });
+  });
+
+  it("starts over when a message turns up again", async () => {
+    const only = deliver("INBOX", {});
+    await imapInitialSync(ACCOUNT);
+    deleteOnServer(only);
+    await imapDeltaSync(ACCOUNT);
+    mailboxes.INBOX!.push(only);
+    await imapDeltaSync(ACCOUNT);
+    deleteOnServer(only);
+
+    await imapDeltaSync(ACCOUNT);
+
+    expect((await threads())[0]).toMatchObject({ message_count: 1 });
+  });
+
+  it("updates the summary when a conversation loses its newest message", async () => {
+    const { reply } = await threeMessages({
+      snippet: "Newest",
+      is_starred: true,
+      attachments: [ATTACHMENT],
+    });
+    expect((await threads())[0]).toMatchObject({
+      is_read: 0,
+      is_starred: 1,
+      has_attachments: 1,
+      labels: ["INBOX", "SENT", "STARRED", "UNREAD"],
+    });
+    deleteOnServer(reply);
+
+    await syncTwice();
+
+    const [thread] = await threads();
+    expect(thread).toMatchObject({
+      subject: "Project plan",
+      message_count: 2,
+      is_read: 1,
+      is_starred: 0,
+      has_attachments: 0,
+      labels: ["INBOX", "SENT"],
+    });
+    expect(thread).not.toMatchObject({ snippet: "Newest" });
+  });
+
+  it("keeps unread, starred and attachments that other messages still carry", async () => {
+    const { first, answer, reply } = await threeMessages({
+      is_starred: true,
+      attachments: [ATTACHMENT],
+    });
+    replyTo(reply, `${first.message_id} ${answer.message_id}`, {
+      is_starred: true,
+      attachments: [ATTACHMENT],
+    });
+    await imapDeltaSync(ACCOUNT);
+    deleteOnServer(reply);
+
+    await syncTwice();
+
+    expect((await threads())[0]).toMatchObject({
+      message_count: 3,
+      is_read: 0,
+      is_starred: 1,
+      has_attachments: 1,
+      labels: ["INBOX", "SENT", "STARRED", "UNREAD"],
+    });
+  });
+
+  it("drops a folder's label with the last message in that folder", async () => {
+    const { first } = await syncConversation();
+    deleteOnServer(first);
+
+    await syncTwice();
+
+    expect((await threads())[0]).toMatchObject({
+      subject: "Re: Project plan",
+      message_count: 1,
+      labels: ["SENT"],
+    });
+  });
+
+  it("keeps everything in a folder that cannot be listed", async () => {
+    const only = deliver("INBOX", {});
+    await imapInitialSync(ACCOUNT);
+    deleteOnServer(only);
+    unlisted.add("INBOX");
+
+    await syncTwice();
+
+    expect((await threads())[0]).toMatchObject({ message_count: 1 });
+  });
+
+  it("removes nothing while new mail cannot be fetched", async () => {
+    const only = deliver("INBOX", {});
+    await imapInitialSync(ACCOUNT);
+    moveOnServer(only, "Trash");
+    vi.mocked(imapFetchMessages).mockRejectedValue(new Error("connection lost"));
+
+    await expect(imapDeltaSync(ACCOUNT)).rejects.toThrow("connection lost");
+    await expect(imapDeltaSync(ACCOUNT)).rejects.toThrow("connection lost");
+
+    expect((await threads())[0]).toMatchObject({ message_count: 1, labels: ["INBOX"] });
+  });
+
+  it("is not held up by a folder that holds no mail and cannot be opened", async () => {
+    const only = deliver("INBOX", {});
+    await imapInitialSync(ACCOUNT);
+    deleteOnServer(only);
+    const folders = await imapListFolders({} as never);
+    vi.mocked(imapListFolders).mockResolvedValue([
+      ...folders,
+      createMockImapFolder({ path: "Parent", name: "Parent", exists: 0 }),
+    ]);
+    vi.mocked(imapSearchFolder).mockRejectedValue(new Error("not selectable"));
+
+    await expect(imapDeltaSync(ACCOUNT)).rejects.toThrow("not selectable");
+    await expect(imapDeltaSync(ACCOUNT)).rejects.toThrow("not selectable");
+
+    expect(await threads()).toEqual([]);
+  });
+
+  it("leaves a conversation alone while a change to it is waiting to be sent", async () => {
+    const only = deliver("INBOX", {});
+    await imapInitialSync(ACCOUNT);
+    const [thread] = await threads();
+    const db = await getDb();
+    await db.execute(
+      "INSERT INTO pending_operations (id, account_id, operation_type, resource_id, params) VALUES ('op-1', $1, 'star', $2, '{}')",
+      [ACCOUNT, thread!.id],
+    );
+    deleteOnServer(only);
+
+    await syncTwice();
+    expect(await threads()).toHaveLength(1);
+
+    await db.execute("DELETE FROM pending_operations");
+    await imapDeltaSync(ACCOUNT);
+    expect(await threads()).toEqual([]);
+  });
+
+  it("keeps older mail that a renumbered folder's resync leaves out", async () => {
+    const old = deliver("INBOX", { subject: "Old" });
+    const recent = deliver("INBOX", { subject: "Recent" });
+    await imapInitialSync(ACCOUNT);
+    uidvalidity = 2;
+    old.uid = 101;
+    recent.uid = 102;
+    nextUid = 103;
+    vi.mocked(imapSearchFolder).mockResolvedValue({
+      uids: [recent.uid],
+      folder_status: createMockImapFolderStatus({ uidvalidity }),
+    });
+
+    await imapDeltaSync(ACCOUNT);
+    // The new numbering is saved now, so this is an ordinary sync
+    vi.mocked(imapDeltaCheck).mockImplementation(async (_config, requests: DeltaCheckRequest[]) =>
+      requests.map((r) => ({
+        folder: r.folder,
+        uidvalidity,
+        new_uids: [],
+        uidvalidity_changed: false,
+        all_uids: mailboxes[r.folder]!.map((m) => m.uid),
+      })),
+    );
+    await syncTwice();
+
+    expect((await threads()).map((t) => [t.subject, t.message_count])).toEqual([
+      ["Old", 1],
+      ["Recent", 1],
+    ]);
   });
 });

@@ -1,5 +1,6 @@
 /**
- * Store the messages found by an IMAP delta sync.
+ * Store the messages found by an IMAP delta sync, and remove those it finds
+ * deleted on the server.
  *
  * A delta sync only sees new messages, so each one has to be filed into the
  * conversation already on this PC, and that conversation updated from what it
@@ -13,6 +14,8 @@ import {
   deleteMessage,
   findMessageRefs,
   getMessageRefsForThread,
+  getImapUidsForFolder,
+  clearImapUids,
   type MessageRef,
 } from "../db/messages";
 import {
@@ -23,7 +26,7 @@ import {
   getThreadLabelIds,
   findExistingThreadIds,
 } from "../db/threads";
-import { upsertAttachment } from "../db/attachments";
+import { upsertAttachment, getAttachmentsForMessage } from "../db/attachments";
 import { withTransaction } from "../db/connection";
 import { getPendingOpsForResource } from "../db/pendingOperations";
 import {
@@ -400,6 +403,12 @@ export async function storeDeltaMessages(batch: DeltaBatch): Promise<ParsedMessa
   const placement = placeMessages(batch, local);
   const replacedRows = await findReplacedRows(batch, local);
 
+  // Rows the resync does not bring back keep no UID: they may be older than
+  // the sync period, and must not later count as deleted.
+  for (const folder of batch.renumberedFolders) {
+    await clearImapUids(batch.accountId, folder);
+  }
+
   const changes = new Map<string, { incoming: ParsedMessage[]; replaced: MessageRef[] }>();
   const changeFor = (threadId: string) => {
     let change = changes.get(threadId);
@@ -448,4 +457,136 @@ export async function storeDeltaMessages(batch: DeltaBatch): Promise<ParsedMessa
   }
 
   return storedMessages;
+}
+
+// ---------------------------------------------------------------------------
+// Messages deleted on the server
+// ---------------------------------------------------------------------------
+
+/**
+ * Message rows missing at the last check, per account. Only a second miss
+ * removes one: a message moved while the folders were being checked can be
+ * listed in neither, and the next sync finds it again.
+ */
+const missingLastCheck = new Map<string, Set<string>>();
+
+export function forgetMissingMessages(): void {
+  missingLastCheck.clear();
+}
+
+/** Remove messages from one conversation and bring its summary up to date. */
+async function removeFromThread(
+  accountId: string,
+  threadId: string,
+  removed: MessageRef[],
+  folderLabels: Map<string, string>,
+): Promise<void> {
+  const existing = await getThreadById(accountId, threadId);
+  const gone = new Set(removed.map((row) => row.id));
+  const left = (await getMessageRefsForThread(accountId, threadId)).filter(
+    (row) => !gone.has(row.id),
+  );
+
+  for (const row of removed) {
+    await deleteMessage(accountId, row.id);
+  }
+
+  if (!existing) return;
+  const first = left[0];
+  const last = left[left.length - 1];
+  if (!first || !last) {
+    await deleteThread(accountId, threadId);
+    return;
+  }
+
+  // Unread and starred only change if the removed mail was what carried them
+  const isRead =
+    existing.is_read === 1 ||
+    (removed.some((row) => !row.is_read) && left.every((row) => row.is_read));
+  const isStarred =
+    existing.is_starred === 1 &&
+    (left.some((row) => row.is_starred) || !removed.some((row) => row.is_starred));
+
+  let hasAttachments = false;
+  if (existing.has_attachments === 1) {
+    for (const row of left) {
+      hasAttachments = (await getAttachmentsForMessage(accountId, row.id)).length > 0;
+      if (hasAttachments) break;
+    }
+  }
+
+  const labels = new Set(await getThreadLabelIds(accountId, threadId));
+  const labelOf = (row: MessageRef) =>
+    row.id.startsWith(LOCAL_SENT_PREFIX) ? "SENT" : folderLabels.get(row.imap_folder ?? "");
+  const stillUsed = new Set(left.map(labelOf));
+  for (const row of removed) {
+    const label = labelOf(row);
+    if (label && !stillUsed.has(label)) labels.delete(label);
+  }
+  if (isRead) labels.delete("UNREAD");
+  else labels.add("UNREAD");
+  if (isStarred) labels.add("STARRED");
+  else labels.delete("STARRED");
+
+  await upsertThread({
+    id: threadId,
+    accountId,
+    subject: first.subject,
+    snippet: last.snippet,
+    lastMessageAt: last.date,
+    messageCount: left.length,
+    isRead,
+    isStarred,
+    isImportant: existing.is_important === 1,
+    hasAttachments,
+  });
+  await setThreadLabels(accountId, threadId, [...labels]);
+}
+
+/**
+ * Remove stored messages that are no longer on the server. `folderUids` must
+ * only hold complete listings: anything a listing leaves out counts as deleted.
+ */
+export async function removeDeletedMessages(
+  accountId: string,
+  folderUids: Map<string, number[]>,
+  folderLabels: Map<string, string>,
+): Promise<void> {
+  const missingBefore = missingLastCheck.get(accountId);
+  const missing = new Set<string>();
+  const confirmed: string[] = [];
+
+  for (const [folder, uids] of folderUids) {
+    const onServer = new Set(uids);
+    for (const row of await getImapUidsForFolder(accountId, folder)) {
+      if (onServer.has(row.imap_uid)) continue;
+      if (missingBefore?.has(row.id)) confirmed.push(row.id);
+      else missing.add(row.id);
+    }
+  }
+  missingLastCheck.set(accountId, missing);
+  if (confirmed.length === 0) return;
+
+  const byThread = new Map<string, MessageRef[]>();
+  for (const row of await findMessageRefs(accountId, confirmed, [])) {
+    byThread.set(row.thread_id, [...(byThread.get(row.thread_id) ?? []), row]);
+  }
+
+  const entries = [...byThread];
+  for (let i = 0; i < entries.length; i += THREAD_BATCH_SIZE) {
+    // Checked outside the transaction. A change still waiting to be sent may
+    // need the message, so it stays until that is done.
+    const ready: [string, MessageRef[]][] = [];
+    for (const [threadId, rows] of entries.slice(i, i + THREAD_BATCH_SIZE)) {
+      const ops = await getPendingOpsForResource(accountId, threadId);
+      if (ops.length === 0) ready.push([threadId, rows]);
+      else for (const row of rows) missing.add(row.id);
+    }
+
+    await withTransaction(async () => {
+      for (const [threadId, rows] of ready) {
+        await removeFromThread(accountId, threadId, rows, folderLabels);
+      }
+    });
+  }
 }

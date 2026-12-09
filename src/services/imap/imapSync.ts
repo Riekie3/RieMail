@@ -8,7 +8,7 @@ import {
   imapSearchFolder,
   imapDeltaCheck,
 } from "./tauriCommands";
-import { storeDeltaMessages } from "./deltaStore";
+import { storeDeltaMessages, removeDeletedMessages } from "./deltaStore";
 import { buildImapConfig } from "./imapConfigBuilder";
 import {
   mapFolderToLabel,
@@ -701,6 +701,11 @@ export async function imapDeltaSync(accountId: string, daysBack = 365): Promise<
   const newFolders = syncableFolders.filter((f) => !syncStateMap.has(f.raw_path));
   const existingFolders = syncableFolders.filter((f) => syncStateMap.has(f.raw_path));
 
+  // Complete listings of the folders, to notice what was deleted there
+  const folderUids = new Map<string, number[]>();
+  // A message we failed to fetch may be one that moved, so nothing is removed
+  let hasUnfetchedMail = false;
+
   // Handle new folders: search for UIDs then fetch in chunks
   let consecutiveFailures = 0;
   const deltaFolderErrors: string[] = [];
@@ -753,6 +758,7 @@ export async function imapDeltaSync(accountId: string, daysBack = 365): Promise<
       const errMsg = err instanceof Error ? err.message : String(err ?? "Unknown error");
       console.error(`Delta sync failed for new folder ${folder.path}:`, err);
       deltaFolderErrors.push(`${folder.path}: ${errMsg}`);
+      if (folder.exists > 0) hasUnfetchedMail = true;
       if (isConnectionError(err)) {
         consecutiveFailures++;
       }
@@ -816,11 +822,13 @@ export async function imapDeltaSync(accountId: string, daysBack = 365): Promise<
       const deltaResult = deltaResultMap.get(folder.raw_path);
 
       if (!deltaResult) continue;
+      if (deltaResult.all_uids && !deltaResult.uidvalidity_changed) {
+        folderUids.set(folder.raw_path, deltaResult.all_uids);
+      }
 
       try {
         if (deltaResult.uidvalidity_changed) {
           // UIDVALIDITY changed — full resync of this folder
-          renumberedFolders.add(folder.raw_path);
           console.warn(
             `UIDVALIDITY changed for folder ${folder.path} ` +
               `(was ${savedState.uidvalidity}, now ${deltaResult.uidvalidity}). ` +
@@ -835,6 +843,8 @@ export async function imapDeltaSync(accountId: string, daysBack = 365): Promise<
             folder.raw_path,
             searchResult.uids,
           );
+
+          renumberedFolders.add(folder.raw_path);
 
           for (const msg of messages) {
             const { parsed, threadable } = imapMessageToParsedMessage(
@@ -890,16 +900,25 @@ export async function imapDeltaSync(accountId: string, daysBack = 365): Promise<
         const errMsg = err instanceof Error ? err.message : String(err ?? "Unknown error");
         console.error(`Delta sync failed for folder ${folder.path}:`, err);
         deltaFolderErrors.push(`${folder.path}: ${errMsg}`);
+        hasUnfetchedMail = true;
       }
     }
   }
 
-  // If no new messages found and every folder errored, propagate the error
-  if (allThreadable.length === 0 && deltaFolderErrors.length > 0) {
-    throw new Error(`All folders failed to sync: ${deltaFolderErrors[0]}`);
-  }
+  const folderLabels = new Map(
+    syncableFolders.map((f) => [f.raw_path, mapFolderToLabel(f).labelId]),
+  );
+  // After storing new mail, so that a moved message is replaced, not removed
+  const removeDeleted = async () => {
+    if (!hasUnfetchedMail) await removeDeletedMessages(accountId, folderUids, folderLabels);
+  };
 
   if (allThreadable.length === 0) {
+    await removeDeleted();
+    // If no new messages found and every folder errored, propagate the error
+    if (deltaFolderErrors.length > 0) {
+      throw new Error(`All folders failed to sync: ${deltaFolderErrors[0]}`);
+    }
     return { messages: [] };
   }
 
@@ -930,11 +949,10 @@ export async function imapDeltaSync(accountId: string, daysBack = 365): Promise<
     parsed: allParsed,
     imapMessages: allImapMsgs,
     labelsByRfcId,
-    folderLabels: new Map(
-      syncableFolders.map((f) => [f.raw_path, mapFolderToLabel(f).labelId]),
-    ),
+    folderLabels,
     renumberedFolders,
   });
+  await removeDeleted();
 
   // Update sync state timestamp
   await updateAccountSyncState(accountId, `imap-synced-${Date.now()}`);
