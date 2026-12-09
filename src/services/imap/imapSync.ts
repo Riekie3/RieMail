@@ -705,6 +705,10 @@ export async function imapDeltaSync(accountId: string, daysBack = 365): Promise<
   const folderUids = new Map<string, number[]>();
   // A message we failed to fetch may be one that moved, so nothing is removed
   let hasUnfetchedMail = false;
+  // A fetch that returns fewer messages than it was asked for leaves some out
+  const noteMissing = (asked: number[], got: ImapMessage[]) => {
+    if (got.length < asked.length) hasUnfetchedMail = true;
+  };
 
   // Handle new folders: search for UIDs then fetch in chunks
   let consecutiveFailures = 0;
@@ -715,6 +719,7 @@ export async function imapDeltaSync(accountId: string, daysBack = 365): Promise<
       console.warn(
         `[imapSync] Delta sync circuit breaker: ${consecutiveFailures} consecutive failures, skipping remaining new folders`,
       );
+      hasUnfetchedMail = true;
       break;
     }
     if (consecutiveFailures >= CIRCUIT_BREAKER_THRESHOLD) {
@@ -734,6 +739,7 @@ export async function imapDeltaSync(accountId: string, daysBack = 365): Promise<
         folder.raw_path,
         searchResult.uids,
       );
+      noteMissing(searchResult.uids, messages);
 
       for (const msg of messages) {
         const { parsed, threadable } = imapMessageToParsedMessage(
@@ -821,9 +827,18 @@ export async function imapDeltaSync(accountId: string, daysBack = 365): Promise<
       const savedState = syncStateMap.get(folder.raw_path)!;
       const deltaResult = deltaResultMap.get(folder.raw_path);
 
-      if (!deltaResult) continue;
+      if (!deltaResult) {
+        // Not checked at all, so mail may have moved into it
+        hasUnfetchedMail = true;
+        continue;
+      }
       if (deltaResult.all_uids && !deltaResult.uidvalidity_changed) {
         folderUids.set(folder.raw_path, deltaResult.all_uids);
+        // The folder holds mail that its search for new mail did not report
+        const reported = new Set(deltaResult.new_uids);
+        if (deltaResult.all_uids.some((uid) => uid > savedState.last_uid && !reported.has(uid))) {
+          hasUnfetchedMail = true;
+        }
       }
 
       try {
@@ -843,6 +858,7 @@ export async function imapDeltaSync(accountId: string, daysBack = 365): Promise<
             folder.raw_path,
             searchResult.uids,
           );
+          noteMissing(searchResult.uids, messages);
 
           renumberedFolders.add(folder.raw_path);
 
@@ -876,6 +892,7 @@ export async function imapDeltaSync(accountId: string, daysBack = 365): Promise<
           folder.raw_path,
           deltaResult.new_uids,
         );
+        noteMissing(deltaResult.new_uids, messages);
 
         for (const msg of messages) {
           const { parsed, threadable } = imapMessageToParsedMessage(

@@ -719,6 +719,64 @@ describe("imapDeltaSync — mail deleted on the server", () => {
     expect((await threads())[0]).toMatchObject({ message_count: 1, labels: ["INBOX"] });
   });
 
+  describe("when the folder it moved to was not checked properly", () => {
+    /** The message is moved to Trash, which already held mail and so has saved state. */
+    async function moveToTrash() {
+      deliver("Trash", { subject: "Already there" });
+      const only = deliver("INBOX", { subject: "Moving" });
+      await imapInitialSync(ACCOUNT);
+      const moved = moveOnServer(only, "Trash");
+      return { moved, normalCheck: vi.mocked(imapDeltaCheck).getMockImplementation()! };
+    }
+
+    async function movingThread() {
+      return (await threads()).find((t) => t.subject === "Moving");
+    }
+
+    it("keeps the message while that folder cannot be opened", async () => {
+      const { normalCheck } = await moveToTrash();
+      vi.mocked(imapDeltaCheck).mockImplementation(async (config, requests) =>
+        (await normalCheck(config, requests)).filter((r) => r.folder !== "Trash"),
+      );
+
+      await syncTwice();
+      expect(await movingThread()).toMatchObject({ message_count: 1, labels: ["INBOX"] });
+
+      // Once the folder works again, the message is found there
+      vi.mocked(imapDeltaCheck).mockImplementation(normalCheck);
+      await imapDeltaSync(ACCOUNT);
+      expect(await movingThread()).toMatchObject({ message_count: 1, labels: ["TRASH"] });
+    });
+
+    it("keeps the message while that folder does not report its new mail", async () => {
+      const { normalCheck } = await moveToTrash();
+      vi.mocked(imapDeltaCheck).mockImplementation(async (config, requests) =>
+        (await normalCheck(config, requests)).map((r) =>
+          r.folder === "Trash" ? { ...r, new_uids: [] } : r,
+        ),
+      );
+
+      await syncTwice();
+      expect(await movingThread()).toMatchObject({ message_count: 1, labels: ["INBOX"] });
+
+      vi.mocked(imapDeltaCheck).mockImplementation(normalCheck);
+      await imapDeltaSync(ACCOUNT);
+      expect(await movingThread()).toMatchObject({ message_count: 1, labels: ["TRASH"] });
+    });
+
+    it("keeps the message while fewer messages come back than were asked for", async () => {
+      const { moved } = await moveToTrash();
+      const normalFetch = vi.mocked(imapFetchMessages).getMockImplementation()!;
+      vi.mocked(imapFetchMessages).mockImplementation(async (config, folder, uids) => {
+        const result = await normalFetch(config, folder, uids);
+        return { ...result, messages: result.messages.filter((m) => m.uid !== moved.uid) };
+      });
+
+      await syncTwice();
+      expect(await movingThread()).toMatchObject({ message_count: 1, labels: ["INBOX"] });
+    });
+  });
+
   it("is not held up by a folder that holds no mail and cannot be opened", async () => {
     const only = deliver("INBOX", {});
     await imapInitialSync(ACCOUNT);
