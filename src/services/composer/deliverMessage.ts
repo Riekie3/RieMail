@@ -1,8 +1,8 @@
 /**
- * Send a message from the composer, and keep it if that fails.
+ * Send a written message once the undo delay is over, and keep it if that fails.
  *
- * By the time the send runs, after the undo delay, the composer has closed. A
- * message that cannot be sent has to be handed back, or it is lost.
+ * The composer has closed by then. A message that is not sent has to be handed
+ * back, or it is lost.
  */
 import { sendEmail, createDraft, updateDraft } from "@/services/emailActions";
 import { useComposerStore, type ComposerMessage } from "@/stores/composerStore";
@@ -30,7 +30,7 @@ async function saveAsDraft(
  * Returns true once the message is sent, or queued to be sent when back online.
  * Its draft is deleted only when it has actually gone out.
  */
-export async function deliverMessage(
+async function deliverMessage(
   accountId: string,
   raw: string,
   message: ComposerMessage,
@@ -51,6 +51,29 @@ export async function deliverMessage(
 
   console.error("Failed to send email:", error);
   const draftId = await saveAsDraft(accountId, raw, message);
-  useComposerStore.getState().addFailedSend({ accountId, error, message: { ...message, draftId } });
+  useComposerStore.getState().addUnsent({ accountId, error, message: { ...message, draftId } });
   return false;
+}
+
+/**
+ * Send after `delayMs`, during which the user can undo. `onSent` runs only if the
+ * message was sent or queued.
+ */
+export function sendAfterUndoDelay(
+  accountId: string,
+  raw: string,
+  message: ComposerMessage,
+  delayMs: number,
+  onSent: () => Promise<void>,
+): void {
+  const timer = setTimeout(async () => {
+    // Too late to undo from here on
+    useComposerStore.getState().removePendingSend(timer);
+    try {
+      if (await deliverMessage(accountId, raw, message)) await onSent();
+    } catch (err) {
+      console.error("Failed to finish sending:", err);
+    }
+  }, delayMs);
+  useComposerStore.getState().addPendingSend({ timer, accountId, message });
 }

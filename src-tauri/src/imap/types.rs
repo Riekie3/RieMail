@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -102,4 +103,6 @@ pub struct DeltaCheckResult {
     pub uidvalidity: u32,
     pub new_uids: Vec<u32>,
     pub uidvalidity_changed: bool,
+    /// Every UID in the folder; None when they could not all be listed.
+    pub all_uids: Option<Vec<u32>>,
 }

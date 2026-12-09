@@ -31,15 +31,25 @@ export type ComposerMessage = Pick<
   | "signatureId"
 >;
 
-export interface FailedSend {
+/** A message waiting out the undo delay. */
+export interface PendingSend {
+  timer: ReturnType<typeof setTimeout>;
   accountId: string;
-  error: string;
+  message: ComposerMessage;
+}
+
+/** A message that did not go out. */
+export interface UnsentMessage {
+  accountId: string;
+  /** Why it could not be sent, or null if the user undid the send. */
+  error: string | null;
   message: ComposerMessage;
 }
 
 export interface ComposerState {
-  /** Messages that could not be sent, waiting for the user to reopen or discard them. */
-  failedSends: FailedSend[];
+  pendingSends: PendingSend[];
+  /** Messages waiting for the user to reopen or discard them. */
+  unsent: UnsentMessage[];
   /** The composer holds a reopened message, whose signature must be left as it was. */
   isRestored: boolean;
   /** Goes up with each message opened, also when the composer was already open. */
@@ -55,8 +65,6 @@ export interface ComposerState {
   inReplyToMessageId: string | null;
   showCcBcc: boolean;
   draftId: string | null;
-  undoSendTimer: ReturnType<typeof setTimeout> | null;
-  undoSendVisible: boolean;
   attachments: ComposerAttachment[];
   lastSavedAt: number | null;
   isSaving: boolean;
@@ -77,6 +85,8 @@ export interface ComposerState {
     draftId?: string | null;
   }) => void;
   closeComposer: () => void;
+  /** Open a message as it was written, signature and attachments included. */
+  openMessage: (message: ComposerMessage) => void;
   setTo: (to: string[]) => void;
   setCc: (cc: string[]) => void;
   setBcc: (bcc: string[]) => void;
@@ -84,8 +94,6 @@ export interface ComposerState {
   setBodyHtml: (bodyHtml: string) => void;
   setShowCcBcc: (show: boolean) => void;
   setDraftId: (id: string | null) => void;
-  setUndoSendTimer: (timer: ReturnType<typeof setTimeout> | null) => void;
-  setUndoSendVisible: (visible: boolean) => void;
   addAttachment: (attachment: ComposerAttachment) => void;
   removeAttachment: (id: string) => void;
   clearAttachments: () => void;
@@ -95,14 +103,33 @@ export interface ComposerState {
   setViewMode: (mode: ComposerViewMode) => void;
   setSignatureHtml: (html: string) => void;
   setSignatureId: (id: string | null) => void;
-  addFailedSend: (failed: FailedSend) => void;
-  /** Reopen the oldest failed message, unless another one is being written. */
-  restoreFailedSend: () => void;
-  discardFailedSend: () => void;
+  addPendingSend: (pending: PendingSend) => void;
+  removePendingSend: (timer: PendingSend["timer"]) => void;
+  /** Stop the latest waiting send and put its message first among the unsent ones. */
+  undoSend: () => void;
+  addUnsent: (unsent: UnsentMessage) => void;
+  /** Reopen the first unsent message, unless another one is being written. */
+  restoreUnsent: () => void;
+  discardUnsent: () => void;
+}
+
+/** The state of a composer holding a message that was written before. */
+function holding(message: ComposerMessage, openCount: number) {
+  return {
+    ...message,
+    openCount: openCount + 1,
+    isRestored: true,
+    isOpen: true,
+    showCcBcc: message.cc.length > 0 || message.bcc.length > 0,
+    viewMode: "modal" as const,
+    lastSavedAt: null,
+    isSaving: false,
+  };
 }
 
 export const useComposerStore = create<ComposerState>((set) => ({
-  failedSends: [],
+  pendingSends: [],
+  unsent: [],
   isRestored: false,
   openCount: 0,
   isOpen: false,
@@ -116,8 +143,6 @@ export const useComposerStore = create<ComposerState>((set) => ({
   inReplyToMessageId: null,
   showCcBcc: false,
   draftId: null,
-  undoSendTimer: null,
-  undoSendVisible: false,
   attachments: [],
   viewMode: "modal",
   fromEmail: null,
@@ -149,6 +174,7 @@ export const useComposerStore = create<ComposerState>((set) => ({
       signatureHtml: "",
       signatureId: null,
     })),
+  openMessage: (message) => set((state) => holding(message, state.openCount)),
   closeComposer: () =>
     set({
       isRestored: false,
@@ -178,8 +204,6 @@ export const useComposerStore = create<ComposerState>((set) => ({
   setBodyHtml: (bodyHtml) => set({ bodyHtml }),
   setShowCcBcc: (showCcBcc) => set({ showCcBcc }),
   setDraftId: (draftId) => set({ draftId }),
-  setUndoSendTimer: (undoSendTimer) => set({ undoSendTimer }),
-  setUndoSendVisible: (undoSendVisible) => set({ undoSendVisible }),
   addAttachment: (attachment) =>
     set((state) => ({ attachments: [...state.attachments, attachment] })),
   removeAttachment: (id) =>
@@ -193,23 +217,29 @@ export const useComposerStore = create<ComposerState>((set) => ({
   setViewMode: (viewMode) => set({ viewMode }),
   setSignatureHtml: (signatureHtml) => set({ signatureHtml }),
   setSignatureId: (signatureId) => set({ signatureId }),
-  addFailedSend: (failed) =>
-    set((state) => ({ failedSends: [...state.failedSends, failed] })),
-  restoreFailedSend: () =>
+  addPendingSend: (pending) =>
+    set((state) => ({ pendingSends: [...state.pendingSends, pending] })),
+  removePendingSend: (timer) =>
+    set((state) => ({
+      pendingSends: state.pendingSends.filter((p) => p.timer !== timer),
+    })),
+  undoSend: () =>
     set((state) => {
-      const [failed, ...rest] = state.failedSends;
-      if (!failed || state.isOpen) return {};
+      const latest = state.pendingSends[state.pendingSends.length - 1];
+      if (!latest) return {};
+      clearTimeout(latest.timer);
+      const { accountId, message } = latest;
       return {
-        ...failed.message,
-        failedSends: rest,
-        isRestored: true,
-        isOpen: true,
-        showCcBcc: failed.message.cc.length > 0 || failed.message.bcc.length > 0,
-        viewMode: "modal",
-        lastSavedAt: null,
-        isSaving: false,
+        pendingSends: state.pendingSends.slice(0, -1),
+        unsent: [{ accountId, message, error: null }, ...state.unsent],
       };
     }),
-  discardFailedSend: () =>
-    set((state) => ({ failedSends: state.failedSends.slice(1) })),
+  addUnsent: (unsent) => set((state) => ({ unsent: [...state.unsent, unsent] })),
+  restoreUnsent: () =>
+    set((state) => {
+      const [first, ...rest] = state.unsent;
+      if (!first || state.isOpen) return {};
+      return { ...holding(first.message, state.openCount), unsent: rest };
+    }),
+  discardUnsent: () => set((state) => ({ unsent: state.unsent.slice(1) })),
 }));

@@ -15,6 +15,7 @@ import {
   imapTestConnection,
   imapAppendMessage,
   imapDeleteByMessageId,
+  imapFindByMessageId,
   smtpSendEmail,
   smtpTestConnection,
   type ImapConfig,
@@ -119,6 +120,18 @@ function draftMessageId(draftId: string): string {
 export function draftIdFromMessageId(messageId: string | null): string | null {
   const token = messageId?.match(/^<?draft\.([\w-]+)@riemail\.local>?$/)?.[1];
   return token ? `${DRAFT_ID_PREFIX}${token}` : null;
+}
+
+/**
+ * Drafts known only by folder and UID that were saved anew under their own ID.
+ * The Drafts view can still show the one that was replaced. Kept in memory only:
+ * after a restart, saving that old entry adds a draft rather than replacing one.
+ */
+const replacedDrafts = new Map<string, string>();
+
+/** The ID a draft is now saved under. */
+export function currentDraftId(draftId: string): string {
+  return replacedDrafts.get(draftId) ?? draftId;
 }
 
 function setMessageId(rawBase64Url: string, messageId: string): string {
@@ -573,6 +586,7 @@ export class ImapSmtpProvider implements EmailProvider {
     if (!draftId.startsWith(DRAFT_ID_PREFIX)) {
       // A draft known only by folder and UID is replaced by one with its own ID
       const created = await this.createDraft(rawBase64Url, _threadId);
+      replacedDrafts.set(draftId, created.draftId);
       try {
         await this.deleteDraft(draftId);
       } catch (err) {
@@ -608,6 +622,20 @@ export class ImapSmtpProvider implements EmailProvider {
     } else {
       console.warn(`Draft ID ${draftId} does not identify a draft on the server`);
     }
+  }
+
+  /**
+   * The message ID of the newest copy of a draft on the server, or null if the
+   * server has none. Waits for a save of the draft that is under way.
+   */
+  findDraftCopy(draftId: string): Promise<string | null> {
+    return inDraftOrder(draftId, async () => {
+      const config = await this.getImapConfig();
+      const folder = await this.getDraftsFolder();
+      const uids = await imapFindByMessageId(config, folder, draftMessageId(draftId));
+      const newest = uids[uids.length - 1];
+      return newest === undefined ? null : `imap-${this.accountId}-${folder}-${newest}`;
+    });
   }
 
   private async getDraftsFolder(): Promise<string> {

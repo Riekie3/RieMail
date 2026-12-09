@@ -6,6 +6,7 @@ import type { DbMessage } from "@/services/db/messages";
 import type { Thread } from "@/stores/threadStore";
 import { useComposerStore } from "@/stores/composerStore";
 import { useUIStore } from "@/stores/uiStore";
+import { UndoSendToast } from "@/components/composer/UndoSendToast";
 import { InlineReply } from "./InlineReply";
 
 const mocks = vi.hoisted(() => ({
@@ -13,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   sendEmail: vi.fn(),
   createDraft: vi.fn(),
   archiveThread: vi.fn(),
+  getSetting: vi.fn(),
 }));
 
 vi.mock("@/services/db/connection", () => ({ getDb: mocks.getDb }));
@@ -24,8 +26,8 @@ vi.mock("@/services/emailActions", () => ({
 }));
 vi.mock("@/services/db/contacts", () => ({ upsertContact: vi.fn() }));
 vi.mock("@/services/db/settings", () => ({
-  getSetting: vi.fn().mockResolvedValue("0"),
-  setSetting: vi.fn(),
+  getSetting: mocks.getSetting,
+  setSetting: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@/services/db/signatures", () => ({
   getDefaultSignature: vi.fn().mockResolvedValue(null),
@@ -53,9 +55,10 @@ const parent = {
 describe("InlineReply reply headers", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.getSetting.mockResolvedValue("0");
     mocks.sendEmail.mockResolvedValue({ success: true });
     mocks.createDraft.mockResolvedValue({ success: true, data: { draftId: "draft-new" } });
-    useComposerStore.setState({ failedSends: [] });
+    useComposerStore.setState({ unsent: [] });
     Element.prototype.scrollIntoView = vi.fn();
     const db = createFakeMessageDb();
     db.rows.push(parent);
@@ -101,8 +104,8 @@ describe("InlineReply reply headers", () => {
 
     await sendReply();
 
-    await waitFor(() => expect(useComposerStore.getState().failedSends).toHaveLength(1));
-    expect(useComposerStore.getState().failedSends[0]).toMatchObject({
+    await waitFor(() => expect(useComposerStore.getState().unsent).toHaveLength(1));
+    expect(useComposerStore.getState().unsent[0]).toMatchObject({
       accountId: "acc",
       error: "permanent error (550)",
       message: {
@@ -115,5 +118,26 @@ describe("InlineReply reply headers", () => {
       },
     });
     expect(mocks.archiveThread).not.toHaveBeenCalled();
+  });
+
+  it("puts an undone reply into the composer", async () => {
+    mocks.getSetting.mockResolvedValue("60");
+    useComposerStore.getState().closeComposer();
+    render(<UndoSendToast />);
+    await sendReply();
+
+    await act(async () => {
+      fireEvent.click(await screen.findByText("Undo"));
+    });
+
+    expect(useComposerStore.getState()).toMatchObject({
+      isOpen: true,
+      mode: "reply",
+      to: ["you@example.com"],
+      subject: "Re: Hello",
+      threadId: "thread-1",
+      inReplyToMessageId: "18c1a2b3",
+    });
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
   });
 });

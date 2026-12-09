@@ -100,6 +100,8 @@ export interface DeltaCheckResult {
   uidvalidity: number;
   new_uids: number[];
   uidvalidity_changed: boolean;
+  /** Every UID in the folder; missing when they could not all be listed. */
+  all_uids?: number[] | null;
 }
 
 // ---------- SMTP types ----------
@@ -218,6 +220,17 @@ export async function imapDeleteMessages(
   uids: number[]
 ): Promise<void> {
   return invoke<void>('imap_delete_messages', { config, folder, uids });
+}
+
+/**
+ * The UIDs of the messages in a folder that carry a Message-ID, oldest first.
+ */
+export async function imapFindByMessageId(
+  config: ImapConfig,
+  folder: string,
+  messageId: string
+): Promise<number[]> {
+  return invoke<number[]>('imap_find_by_message_id', { config, folder, messageId });
 }
 
 /**

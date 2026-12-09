@@ -20,7 +20,8 @@ import { useComposerStore, type ComposerMessage } from "@/stores/composerStore";
 import { useAccountStore } from "@/stores/accountStore";
 import { useUIStore } from "@/stores/uiStore";
 import { archiveThread, deleteDraft as deleteDraftAction } from "@/services/emailActions";
-import { deliverMessage } from "@/services/composer/deliverMessage";
+import { sendAfterUndoDelay } from "@/services/composer/deliverMessage";
+import { sendToNewWindow } from "@/services/composer/composerHandover";
 import { buildRawEmail } from "@/utils/emailBuilder";
 import { upsertContact } from "@/services/db/contacts";
 import { getSetting } from "@/services/db/settings";
@@ -28,7 +29,7 @@ import { insertScheduledEmail } from "@/services/db/scheduledEmails";
 import { getDefaultSignature } from "@/services/db/signatures";
 import { getAliasesForAccount, mapDbAlias, type SendAsAlias } from "@/services/db/sendAsAliases";
 import { resolveFromAddress } from "@/utils/resolveFromAddress";
-import { startAutoSave, stopAutoSave } from "@/services/composer/draftAutoSave";
+import { startAutoSave, stopAutoSave, settleAutoSave } from "@/services/composer/draftAutoSave";
 import { getReplyHeaders } from "@/services/composer/replyHeaders";
 import { getTemplatesForAccount, type DbTemplate } from "@/services/db/templates";
 import { readFileAsBase64 } from "@/utils/fileUtils";
@@ -66,6 +67,7 @@ export function Composer() {
   const accounts = useAccountStore((s) => s.accounts);
   const activeAccount = accounts.find((a) => a.id === activeAccountId);
   const sendingRef = useRef(false);
+  const poppingOutRef = useRef(false);
   const [showSchedule, setShowSchedule] = useState(false);
   const [showAiAssist, setShowAiAssist] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -246,40 +248,10 @@ export function Composer() {
     return `${editorHtml}<div style="margin-top:16px;border-top:1px solid #e5e5e5;padding-top:12px">${sanitizeHtml(signatureHtml)}</div>`;
   }, [editor, signatureHtml]);
 
-  const handleSend = useCallback(async () => {
-    if (!activeAccountId || !activeAccount || sendingRef.current) return;
+  /** The message as written, without the appended signature. */
+  const getMessage = useCallback((): ComposerMessage => {
     const state = useComposerStore.getState();
-    if (state.to.length === 0) return;
-
-    sendingRef.current = true;
-    stopAutoSave();
-
-    const html = getFullHtml();
-    const senderEmail = state.fromEmail ?? activeAccount.email;
-    const replyHeaders = await getReplyHeaders(activeAccountId, state.inReplyToMessageId);
-    const raw = buildRawEmail({
-      from: senderEmail,
-      to: state.to,
-      cc: state.cc.length > 0 ? state.cc : undefined,
-      bcc: state.bcc.length > 0 ? state.bcc : undefined,
-      subject: state.subject,
-      htmlBody: html,
-      ...replyHeaders,
-      threadId: state.threadId ?? undefined,
-      attachments: state.attachments.length > 0
-        ? state.attachments.map((a) => ({
-            filename: a.filename,
-            mimeType: a.mimeType,
-            content: a.content,
-          }))
-        : undefined,
-    });
-
-    // Get undo send delay
-    const delaySetting = await getSetting("undo_send_delay_seconds");
-    const delay = parseInt(delaySetting ?? "5", 10) * 1000;
-    // Kept as written, without the appended signature, in case the send fails
-    const message: ComposerMessage = {
+    return {
       mode: state.mode,
       to: state.to,
       cc: state.cc,
@@ -294,14 +266,46 @@ export function Composer() {
       signatureHtml: state.signatureHtml,
       signatureId: state.signatureId,
     };
+  }, [editor]);
 
-    // Show undo send UI
-    state.setUndoSendVisible(true);
+  const handleSend = useCallback(async () => {
+    if (!activeAccountId || !activeAccount || sendingRef.current) return;
+    const state = useComposerStore.getState();
+    if (state.to.length === 0) return;
 
-    const timer = setTimeout(async () => {
-      try {
-        if (!(await deliverMessage(activeAccountId, raw, message))) return;
+    // Guards the preparation only: a second click must not build a second send
+    sendingRef.current = true;
+    stopAutoSave();
 
+    try {
+      const html = getFullHtml();
+      const senderEmail = state.fromEmail ?? activeAccount.email;
+      const replyHeaders = await getReplyHeaders(activeAccountId, state.inReplyToMessageId);
+      const raw = buildRawEmail({
+        from: senderEmail,
+        to: state.to,
+        cc: state.cc.length > 0 ? state.cc : undefined,
+        bcc: state.bcc.length > 0 ? state.bcc : undefined,
+        subject: state.subject,
+        htmlBody: html,
+        ...replyHeaders,
+        threadId: state.threadId ?? undefined,
+        attachments: state.attachments.length > 0
+          ? state.attachments.map((a) => ({
+              filename: a.filename,
+              mimeType: a.mimeType,
+              content: a.content,
+            }))
+          : undefined,
+      });
+
+      // Get undo send delay
+      const delaySetting = await getSetting("undo_send_delay_seconds");
+      const delay = parseInt(delaySetting ?? "5", 10) * 1000;
+      // Kept in case the send is undone or fails
+      const message = getMessage();
+
+      sendAfterUndoDelay(activeAccountId, raw, message, delay, async () => {
         // Send & archive: remove from inbox if replying to a thread
         if (useUIStore.getState().sendAndArchive && state.threadId) {
           try { await archiveThread(activeAccountId, state.threadId, []); } catch { /* ignore */ }
@@ -311,17 +315,12 @@ export function Composer() {
         for (const addr of [...state.to, ...state.cc, ...state.bcc]) {
           await upsertContact(addr, null);
         }
-      } catch (err) {
-        console.error("Failed to send email:", err);
-      } finally {
-        useComposerStore.getState().setUndoSendVisible(false);
-        sendingRef.current = false;
-      }
-    }, delay);
-
-    state.setUndoSendTimer(timer);
-    closeComposer();
-  }, [activeAccountId, activeAccount, closeComposer, editor, getFullHtml]);
+      });
+      closeComposer();
+    } finally {
+      sendingRef.current = false;
+    }
+  }, [activeAccountId, activeAccount, closeComposer, getFullHtml, getMessage]);
 
   const handleSchedule = useCallback(async (scheduledAt: number) => {
     if (!activeAccountId || !activeAccount) return;
@@ -401,46 +400,58 @@ export function Composer() {
   }, [activeAccountId, closeComposer]);
 
   const handlePopOutComposer = useCallback(async () => {
+    if (!activeAccountId || poppingOutRef.current) return;
+    poppingOutRef.current = true;
+
+    const { openCount, subject } = useComposerStore.getState();
+    const isSameMessage = () => {
+      const state = useComposerStore.getState();
+      return state.isOpen && state.openCount === openCount;
+    };
+    let popOut: { close: () => Promise<void> } | undefined;
+
     try {
       const { WebviewWindow } = await import("@tauri-apps/api/webviewWindow");
-      const state = useComposerStore.getState();
-      const params = new URLSearchParams();
-      params.set("compose", "true");
-      params.set("mode", state.mode);
-      if (activeAccountId) params.set("accountId", activeAccountId);
-      if (state.to.length > 0) params.set("to", state.to.join(","));
-      if (state.cc.length > 0) params.set("cc", state.cc.join(","));
-      if (state.bcc.length > 0) params.set("bcc", state.bcc.join(","));
-      if (state.subject) params.set("subject", state.subject);
-      if (state.threadId) params.set("threadId", state.threadId);
-      if (state.inReplyToMessageId) params.set("inReplyToMessageId", state.inReplyToMessageId);
-      if (state.draftId) params.set("draftId", state.draftId);
-      if (state.fromEmail) params.set("fromEmail", state.fromEmail);
-      // Encode body as base64 to safely pass HTML
-      const bodyHtml = editor?.getHTML() ?? "";
-      if (bodyHtml) params.set("body", btoa(unescape(encodeURIComponent(bodyHtml))));
-
-      const windowLabel = `compose-${Date.now()}`;
-      const existing = await WebviewWindow.getByLabel(windowLabel);
-      if (existing) {
-        await existing.setFocus();
-        return;
-      }
-
-      new WebviewWindow(windowLabel, {
-        url: `index.html?${params.toString()}`,
-        title: state.subject || "New Message",
-        width: 700,
-        height: 650,
-        center: true,
+      const label = `compose-${Date.now()}`;
+      const params = new URLSearchParams({
+        compose: "true",
+        accountId: activeAccountId,
+        handover: label,
       });
 
-      stopAutoSave();
-      closeComposer();
+      await sendToNewWindow(
+        label,
+        (onError) => {
+          const created = new WebviewWindow(label, {
+            url: `index.html?${params.toString()}`,
+            title: subject || "New Message",
+            width: 700,
+            height: 650,
+            center: true,
+          });
+          void created.once("tauri://error", onError);
+          popOut = created;
+        },
+        async () => {
+          await settleAutoSave();
+          if (!isSameMessage() || sendingRef.current) {
+            throw new Error("The message is no longer open");
+          }
+          // From here on the new window saves the draft
+          stopAutoSave();
+          return getMessage();
+        },
+      );
+
+      if (isSameMessage()) closeComposer();
     } catch (err) {
       console.error("Failed to pop out composer:", err);
+      popOut?.close().catch(() => {});
+      if (isSameMessage()) startAutoSave(activeAccountId);
+    } finally {
+      poppingOutRef.current = false;
     }
-  }, [activeAccountId, editor, closeComposer]);
+  }, [activeAccountId, closeComposer, getMessage]);
 
   const isFullpage = viewMode === "fullpage";
 

@@ -193,6 +193,18 @@ pub async fn imap_delete_messages(
 }
 
 #[tauri::command]
+pub async fn imap_find_by_message_id(
+    config: ImapConfig,
+    folder: String,
+    message_id: String,
+) -> Result<Vec<u32>, String> {
+    let mut session = imap_client::connect(&config).await?;
+    let result = imap_client::find_by_message_id(&mut session, &folder, &message_id).await;
+    let _ = session.logout().await;
+    result
+}
+
+#[tauri::command]
 pub async fn imap_delete_by_message_id(
     config: ImapConfig,
     folder: String,

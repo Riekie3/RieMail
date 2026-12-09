@@ -1,4 +1,5 @@
 // Modified for RieMail by Rie Sources. See NOTICE.
+use async_imap::imap_proto::{MailboxDatum, Response, Status};
 use async_imap::{types::Flag, Authenticator, Client, Session};
 use base64::Engine;
 use futures::StreamExt;
@@ -390,25 +391,66 @@ pub async fn fetch_new_uids(
     Ok(result)
 }
 
+/// `UID SEARCH` in the selected folder, failing unless the server says the
+/// search succeeded. Returns the UIDs sorted ascending.
+///
+/// `Session::uid_search` reports a refused search or a lost connection as a
+/// successful one that found little or nothing.
+async fn checked_uid_search(session: &mut ImapSession, query: &str) -> Result<Vec<u32>, String> {
+    let search = async {
+        let tag = session
+            .run_command(format!("UID SEARCH {query}"))
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut uids = Vec::new();
+        loop {
+            let response = session
+                .read_response()
+                .await
+                .ok_or("connection lost")?
+                .map_err(|e| e.to_string())?;
+            match response.parsed() {
+                Response::MailboxData(MailboxDatum::Search(found)) => uids.extend(found),
+                Response::Done { tag: done, status, information, .. } if *done == tag => {
+                    if !matches!(status, Status::Ok) {
+                        return Err(format!("{status:?} {}", information.as_deref().unwrap_or("")));
+                    }
+                    uids.sort();
+                    return Ok(uids);
+                }
+                _ => {}
+            }
+        }
+    };
+
+    tokio::time::timeout(IMAP_SEARCH_TIMEOUT, search)
+        .await
+        .map_err(|_| format!("UID SEARCH timed out after {}s — check your server settings or network connection", IMAP_SEARCH_TIMEOUT.as_secs()))?
+        .map_err(|e| format!("UID SEARCH failed: {e}"))
+}
+
+/// Every UID in the selected folder, which holds `exists` messages. A listing
+/// that names fewer is an error: whatever it leaves out would look deleted.
+async fn list_all_uids(session: &mut ImapSession, exists: u32) -> Result<Vec<u32>, String> {
+    let uids = checked_uid_search(session, "ALL").await?;
+    if uids.len() < exists as usize {
+        return Err(format!("UID SEARCH ALL listed {} of {exists} messages", uids.len()));
+    }
+    Ok(uids)
+}
+
 /// Search for all UIDs in a folder using `UID SEARCH ALL`.
 /// Returns real UIDs sorted ascending — avoids the sparse UID gap problem.
 pub async fn search_all_uids(
     session: &mut ImapSession,
     folder: &str,
 ) -> Result<Vec<u32>, String> {
-    tokio::time::timeout(IMAP_CMD_TIMEOUT, session.select(folder))
+    let mailbox = tokio::time::timeout(IMAP_CMD_TIMEOUT, session.select(folder))
         .await
         .map_err(|_| format!("SELECT {folder} timed out after {}s — check your server settings or network connection", IMAP_CMD_TIMEOUT.as_secs()))?
         .map_err(|e| format!("SELECT {folder} failed: {e}"))?;
 
-    let uids = tokio::time::timeout(IMAP_SEARCH_TIMEOUT, session.uid_search("ALL"))
-        .await
-        .map_err(|_| format!("UID SEARCH ALL timed out after {}s — check your server settings or network connection", IMAP_SEARCH_TIMEOUT.as_secs()))?
-        .map_err(|e| format!("UID SEARCH ALL failed: {e}"))?;
-
-    let mut result: Vec<u32> = uids.into_iter().collect();
-    result.sort();
-    Ok(result)
+    list_all_uids(session, mailbox.exists).await
 }
 
 /// Set or remove flags on messages.
@@ -527,15 +569,12 @@ pub async fn delete_messages(
     Ok(())
 }
 
-/// Permanently delete the messages in a folder that carry `message_id`.
-///
-/// `keep_newest` leaves the one with the highest UID, which is the one added
-/// last. Returns the UIDs of the deleted messages.
-pub async fn delete_by_message_id(
+/// The UIDs of the messages in a folder that carry `message_id`, in the order
+/// they were added. Leaves the folder selected.
+pub async fn find_by_message_id(
     session: &mut ImapSession,
     folder: &str,
     message_id: &str,
-    keep_newest: bool,
 ) -> Result<Vec<u32>, String> {
     // The ID goes inside a quoted string in the command
     let quotable = |c: char| (c.is_ascii_graphic() || c == ' ') && c != '"' && c != '\\';
@@ -549,13 +588,22 @@ pub async fn delete_by_message_id(
         .map_err(|e| format!("SELECT {folder} failed: {e}"))?;
 
     let query = format!("HEADER Message-ID \"{message_id}\"");
-    let found = tokio::time::timeout(IMAP_SEARCH_TIMEOUT, session.uid_search(&query))
+    checked_uid_search(session, &query)
         .await
-        .map_err(|_| format!("UID SEARCH {folder} timed out after {}s — check your server settings or network connection", IMAP_SEARCH_TIMEOUT.as_secs()))?
-        .map_err(|e| format!("UID SEARCH {folder} failed: {e}"))?;
+        .map_err(|e| format!("{folder}: {e}"))
+}
 
-    let mut uids: Vec<u32> = found.into_iter().collect();
-    uids.sort();
+/// Permanently delete the messages in a folder that carry `message_id`.
+///
+/// `keep_newest` leaves the one with the highest UID, which is the one added
+/// last. Returns the UIDs of the deleted messages.
+pub async fn delete_by_message_id(
+    session: &mut ImapSession,
+    folder: &str,
+    message_id: &str,
+    keep_newest: bool,
+) -> Result<Vec<u32>, String> {
+    let mut uids = find_by_message_id(session, folder, message_id).await?;
     if keep_newest {
         uids.pop();
     }
@@ -665,18 +713,30 @@ pub async fn fetch_attachment(
         mail_parser::PartType::Binary(data) | mail_parser::PartType::InlineBinary(data) => {
             data.as_ref().to_vec()
         }
-        mail_parser::PartType::Text(text) => text.as_bytes().to_vec(),
-        mail_parser::PartType::Html(html) => html.as_bytes().to_vec(),
-        mail_parser::PartType::Message(msg) => {
-            // Nested message — encode the raw bytes
-            msg.raw_message.as_ref().to_vec()
-        }
+        // The parser converts text to UTF-8, and does not keep an attached
+        // message on its own, so take these from the message as received
+        mail_parser::PartType::Text(_)
+        | mail_parser::PartType::Html(_)
+        | mail_parser::PartType::Message(_) => transfer_decoded(raw, part)
+            .ok_or_else(|| format!("Failed to decode part {part_id} of message UID {uid}"))?,
         mail_parser::PartType::Multipart(_) => {
             return Err(format!("Part {part_id} is a multipart container, not a leaf part"));
         }
     };
 
     Ok(base64::engine::general_purpose::STANDARD.encode(&data))
+}
+
+/// A part's content with only its Content-Transfer-Encoding undone.
+fn transfer_decoded(raw: &[u8], part: &mail_parser::MessagePart) -> Option<Vec<u8>> {
+    use mail_parser::decoders::{base64::base64_decode, quoted_printable::quoted_printable_decode};
+
+    let body = raw.get(part.offset_body..part.offset_end)?;
+    match part.encoding {
+        mail_parser::Encoding::None => Some(body.to_vec()),
+        mail_parser::Encoding::Base64 => base64_decode(body),
+        mail_parser::Encoding::QuotedPrintable => quoted_printable_decode(body),
+    }
 }
 
 /// Fetch the raw RFC822 source of a single message by UID.
@@ -750,6 +810,7 @@ pub async fn delta_check_folders(
                 uidvalidity: current_uidvalidity,
                 new_uids: vec![],
                 uidvalidity_changed: true,
+                all_uids: None,
             });
             continue;
         }
@@ -772,11 +833,21 @@ pub async fn delta_check_folders(
             }
         };
 
+        // The whole folder too, so that messages deleted there can be noticed
+        let all_uids = match list_all_uids(session, mailbox.exists).await {
+            Ok(uids) => Some(uids),
+            Err(e) => {
+                log::warn!("delta_check: cannot list {}: {e}", req.folder);
+                None
+            }
+        };
+
         results.push(DeltaCheckResult {
             folder: req.folder.clone(),
             uidvalidity: current_uidvalidity,
             new_uids,
             uidvalidity_changed: false,
+            all_uids,
         });
     }
 
@@ -1883,9 +1954,30 @@ mod tests {
 
     const DRAFT_ID: &str = "<draft.abc@riemail.local>";
 
-    /// A server that answers every command with OK and reports `search_result`
-    /// for a search. Returns the commands it received, without their tags.
-    async fn fake_server(search_result: &'static str) -> (ImapConfig, JoinHandle<Vec<String>>) {
+    /// How the fake server answers a search.
+    #[derive(Clone, Copy)]
+    enum Search {
+        Finds(&'static str),
+        Refused,
+        Disconnects,
+    }
+
+    /// A server that answers every command with OK, reports `search_result` for
+    /// a search and sends `message` for a fetch. Returns the commands it
+    /// received, without their tags.
+    async fn fake_server(
+        search_result: &'static str,
+        message: &'static str,
+    ) -> (ImapConfig, JoinHandle<Vec<String>>) {
+        serve(0, Search::Finds(search_result), message).await
+    }
+
+    /// `fake_server`, with a folder that holds `exists` messages.
+    async fn serve(
+        exists: u32,
+        search: Search,
+        message: &'static str,
+    ) -> (ImapConfig, JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = tokio::spawn(async move {
@@ -1896,12 +1988,25 @@ mod tests {
             let mut line = String::new();
             while socket.read_line(&mut line).await.unwrap() > 0 {
                 let (tag, command) = line.trim_end().split_once(' ').unwrap();
+                let mut status = "OK";
                 let untagged = if command.starts_with("UID SEARCH") {
-                    format!("* SEARCH{search_result}\r\n")
+                    match search {
+                        Search::Finds(result) => format!("* SEARCH{result}\r\n"),
+                        Search::Refused => {
+                            status = "NO";
+                            String::new()
+                        }
+                        Search::Disconnects => break,
+                    }
+                } else if command.starts_with("SELECT") {
+                    format!("* {exists} EXISTS\r\n")
+                } else if command.starts_with("UID FETCH") {
+                    let length = message.len();
+                    format!("* 1 FETCH (UID 5 BODY[] {{{length}}}\r\n{message})\r\n")
                 } else {
                     String::new()
                 };
-                let reply = format!("{untagged}{tag} OK done\r\n");
+                let reply = format!("{untagged}{tag} {status} done\r\n");
                 let logout = command == "LOGOUT";
                 commands.push(command.to_string());
                 socket.write_all(reply.as_bytes()).await.unwrap();
@@ -1929,7 +2034,7 @@ mod tests {
         message_id: &str,
         keep_newest: bool,
     ) -> (Result<Vec<u32>, String>, Vec<String>) {
-        let (config, server) = fake_server(search_result).await;
+        let (config, server) = fake_server(search_result, "").await;
         let mut session = connect(&config).await.unwrap();
         let deleted = delete_by_message_id(&mut session, "Drafts", message_id, keep_newest).await;
         session.logout().await.unwrap();
@@ -1938,6 +2043,19 @@ mod tests {
 
     fn sent(commands: &[String], start: &str) -> Vec<String> {
         commands.iter().filter(|c| c.starts_with(start)).cloned().collect()
+    }
+
+    #[tokio::test]
+    async fn finds_the_copies_oldest_first_and_deletes_nothing() {
+        let (config, server) = fake_server(" 30 7 12", "").await;
+        let mut session = connect(&config).await.unwrap();
+        let found = find_by_message_id(&mut session, "Drafts", DRAFT_ID).await;
+        session.logout().await.unwrap();
+        let commands = server.await.unwrap();
+
+        assert_eq!(found.unwrap(), vec![7, 12, 30]);
+        assert!(sent(&commands, "UID STORE").is_empty());
+        assert!(sent(&commands, "EXPUNGE").is_empty());
     }
 
     #[tokio::test]
@@ -1978,5 +2096,92 @@ mod tests {
             assert!(deleted.is_err(), "accepted {id:?}");
             assert!(sent(&commands, "UID").is_empty());
         }
+    }
+
+    const WITH_ATTACHMENTS: &str = concat!(
+        "From: me@example.com\r\n",
+        "Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n",
+        "--b\r\nContent-Type: text/plain\r\n\r\nBody\r\n",
+        "--b\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n",
+        "Content-Disposition: attachment; filename=\"latin1.txt\"\r\n\r\nY2Fm6Q0KeAp5\r\n",
+        "--b\r\nContent-Type: text/html\r\nContent-Transfer-Encoding: quoted-printable\r\n",
+        "Content-Disposition: attachment; filename=\"page.html\"\r\n\r\n<p>caf=E9</p>\r\n",
+        "--b\r\nContent-Type: message/rfc822\r\n",
+        "Content-Disposition: attachment; filename=\"mail.eml\"\r\n\r\n",
+        "Subject: inner\r\n\r\ninner body\r\n",
+        "--b\r\nContent-Type: message/rfc822\r\nContent-Transfer-Encoding: base64\r\n",
+        "Content-Disposition: attachment; filename=\"mail2.eml\"\r\n\r\n",
+        "U3ViamVjdDogaW5uZXINCg0KaW5uZXIgYm9keQ==\r\n",
+        "--b--\r\n",
+    );
+
+    async fn attachment(part_id: &str) -> Vec<u8> {
+        let (config, server) = fake_server("", WITH_ATTACHMENTS).await;
+        let mut session = connect(&config).await.unwrap();
+        let data = fetch_attachment(&mut session, "Drafts", 5, part_id).await.unwrap();
+        session.logout().await.unwrap();
+        server.await.unwrap();
+        base64::engine::general_purpose::STANDARD.decode(data).unwrap()
+    }
+
+    #[tokio::test]
+    async fn returns_text_attachments_byte_for_byte() {
+        // Not valid UTF-8, as in a text file saved in another character set
+        assert_eq!(attachment("2").await, b"caf\xe9\r\nx\ny");
+        assert_eq!(attachment("3").await, b"<p>caf\xe9</p>");
+    }
+
+    #[tokio::test]
+    async fn returns_an_attached_message_as_it_was() {
+        assert_eq!(attachment("4").await, b"Subject: inner\r\n\r\ninner body");
+        // The same message, attached in base64
+        assert_eq!(attachment("5").await, b"Subject: inner\r\n\r\ninner body");
+    }
+
+    async fn list(exists: u32, search: Search) -> Result<Vec<u32>, String> {
+        let (config, _server) = serve(exists, search, "").await;
+        let mut session = connect(&config).await.unwrap();
+        search_all_uids(&mut session, "INBOX").await
+    }
+
+    #[tokio::test]
+    async fn lists_every_uid_in_a_folder() {
+        assert_eq!(list(3, Search::Finds(" 30 7 12")).await.unwrap(), vec![7, 12, 30]);
+        assert_eq!(list(0, Search::Finds("")).await.unwrap(), Vec::<u32>::new());
+    }
+
+    #[tokio::test]
+    async fn does_not_take_a_failed_or_partial_search_for_a_listing() {
+        assert!(list(3, Search::Refused).await.is_err(), "refused");
+        assert!(list(0, Search::Disconnects).await.is_err(), "disconnected");
+        assert!(list(3, Search::Finds(" 7 12")).await.is_err(), "short");
+    }
+
+    async fn delta_check(exists: u32, search: Search) -> DeltaCheckResult {
+        let (config, _server) = serve(exists, search, "").await;
+        let mut session = connect(&config).await.unwrap();
+        let request = DeltaCheckRequest { folder: "INBOX".into(), last_uid: 7, uidvalidity: 0 };
+        delta_check_folders(&mut session, &[request]).await.unwrap().remove(0)
+    }
+
+    #[tokio::test]
+    async fn delta_check_lists_a_folder_only_when_it_can_list_all_of_it() {
+        let complete = delta_check(2, Search::Finds(" 7 12")).await;
+        assert_eq!(complete.new_uids, vec![12]);
+        assert_eq!(complete.all_uids, Some(vec![7, 12]));
+
+        let short = delta_check(3, Search::Finds(" 7 12")).await;
+        assert_eq!(short.new_uids, vec![12]);
+        assert_eq!(short.all_uids, None);
+
+        assert_eq!(delta_check(2, Search::Refused).await.all_uids, None);
+    }
+
+    #[tokio::test]
+    async fn does_not_report_a_refused_search_as_no_copies() {
+        let (config, _server) = serve(1, Search::Refused, "").await;
+        let mut session = connect(&config).await.unwrap();
+
+        assert!(find_by_message_id(&mut session, "Drafts", DRAFT_ID).await.is_err());
     }
 }

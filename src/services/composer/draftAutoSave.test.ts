@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { useComposerStore } from "@/stores/composerStore";
 import { createDraft, updateDraft } from "@/services/emailActions";
 import { createFakeMessageDb, headerValue } from "@/test/fakeMessageDb";
-import { startAutoSave, stopAutoSave } from "./draftAutoSave";
+import { startAutoSave, stopAutoSave, settleAutoSave } from "./draftAutoSave";
 
 const mocks = vi.hoisted(() => ({ getDb: vi.fn() }));
 vi.mock("@/services/db/connection", () => ({ getDb: mocks.getDb }));
@@ -39,8 +39,6 @@ describe("draftAutoSave", () => {
       inReplyToMessageId: null,
       showCcBcc: false,
       draftId: null,
-      undoSendTimer: null,
-      undoSendVisible: false,
       attachments: [],
       lastSavedAt: null,
       isSaving: false,
@@ -236,6 +234,27 @@ describe("draftAutoSave", () => {
 
     expect(useComposerStore.getState().draftId).toBeNull();
     expect(useComposerStore.getState().lastSavedAt).toBeNull();
+  });
+
+  it("can wait for a save in progress, so that its draft ID is known", async () => {
+    let finish!: () => void;
+    vi.mocked(createDraft).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = () => resolve({ success: true, data: { draftId: "draft-slow" } });
+      }),
+    );
+    startAutoSave("account-1");
+    useComposerStore.getState().setBodyHtml("<p>Updated</p>");
+    await vi.advanceTimersByTimeAsync(3500);
+    let draftIdWhenSettled: string | null = null;
+
+    const settled = settleAutoSave().then(() => {
+      draftIdWhenSettled = useComposerStore.getState().draftId;
+    });
+    finish();
+    await settled;
+
+    expect(draftIdWhenSettled).toBe("draft-slow");
   });
 
   it("does not save when composer is closed", async () => {

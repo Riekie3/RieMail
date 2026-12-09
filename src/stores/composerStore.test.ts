@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach } from "vitest";
+// Modified for RieMail by Rie Sources. See NOTICE.
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { useComposerStore } from "./composerStore";
 
 describe("composerStore", () => {
@@ -15,8 +16,8 @@ describe("composerStore", () => {
       inReplyToMessageId: null,
       showCcBcc: false,
       draftId: null,
-      undoSendTimer: null,
-      undoSendVisible: false,
+      pendingSends: [],
+      unsent: [],
       attachments: [],
       lastSavedAt: null,
       isSaving: false,
@@ -101,11 +102,23 @@ describe("composerStore", () => {
     expect(state.bodyHtml).toBe("<p>Hello</p>");
   });
 
-  it("manages undo send visibility", () => {
-    useComposerStore.getState().setUndoSendVisible(true);
-    expect(useComposerStore.getState().undoSendVisible).toBe(true);
-    useComposerStore.getState().setUndoSendVisible(false);
-    expect(useComposerStore.getState().undoSendVisible).toBe(false);
+  it("moves an undone send ahead of the other unsent messages", () => {
+    vi.useFakeTimers();
+    const send = vi.fn();
+    const message = { ...useComposerStore.getState(), subject: "Undone" };
+    useComposerStore.getState().addUnsent({ accountId: "a", error: "refused", message });
+    useComposerStore
+      .getState()
+      .addPendingSend({ timer: setTimeout(send, 5000), accountId: "b", message });
+
+    useComposerStore.getState().undoSend();
+    vi.runAllTimers();
+    vi.useRealTimers();
+
+    expect(send).not.toHaveBeenCalled();
+    expect(useComposerStore.getState().pendingSends).toEqual([]);
+    expect(useComposerStore.getState().unsent.map((u) => u.accountId)).toEqual(["b", "a"]);
+    expect(useComposerStore.getState().unsent[0]!.error).toBeNull();
   });
 
   it("adds and removes attachments", () => {

@@ -19,6 +19,7 @@ import {
   imapMoveMessages,
   imapDeleteMessages,
   imapDeleteByMessageId,
+  imapFindByMessageId,
   imapGetFolderStatus,
   imapFetchAttachment,
   smtpSendEmail,
@@ -207,6 +208,19 @@ describe('IMAP Tauri commands', () => {
       folder: 'Drafts',
       messageId: '<a@example.com>',
       keepNewest: true,
+    });
+  });
+
+  it('imapFindByMessageId invokes with correct command and params', async () => {
+    mockInvoke.mockResolvedValue([3, 9]);
+
+    const found = await imapFindByMessageId(testImapConfig, 'Drafts', '<a@example.com>');
+
+    expect(found).toEqual([3, 9]);
+    expect(mockInvoke).toHaveBeenCalledWith('imap_find_by_message_id', {
+      config: testImapConfig,
+      folder: 'Drafts',
+      messageId: '<a@example.com>',
     });
   });
 

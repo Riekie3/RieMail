@@ -1,5 +1,5 @@
 // Modified for RieMail by Rie Sources. See NOTICE.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Composer } from "./components/composer/Composer";
 import { UndoSendToast } from "./components/composer/UndoSendToast";
 import { useAccountStore } from "./stores/accountStore";
@@ -11,15 +11,20 @@ import { getSetting } from "./services/db/settings";
 import { initializeClients } from "./services/gmail/tokenManager";
 import { getThemeById, COLOR_THEMES } from "./constants/themes";
 import type { ColorThemeId } from "./constants/themes";
-import type { ComposerMode } from "./stores/composerStore";
+import { receiveInNewWindow } from "./services/composer/composerHandover";
 
 export default function ComposerWindow() {
   const { setTheme, setFontScale, setColorTheme } = useUIStore();
   const { setAccounts } = useAccountStore();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const startedRef = useRef(false);
 
   useEffect(() => {
+    // The message is handed over once; strict mode would ask for it twice
+    if (startedRef.current) return;
+    startedRef.current = true;
+
     const params = new URLSearchParams(window.location.search);
 
     async function init() {
@@ -60,46 +65,13 @@ export default function ComposerWindow() {
         // Initialize Gmail clients
         await initializeClients();
 
-        // Parse composer state from URL params
-        const mode = (params.get("mode") as ComposerMode) ?? "new";
-        const to = params.get("to")?.split(",").filter(Boolean) ?? [];
-        const cc = params.get("cc")?.split(",").filter(Boolean) ?? [];
-        const bcc = params.get("bcc")?.split(",").filter(Boolean) ?? [];
-        const subject = params.get("subject") ?? "";
-        const threadId = params.get("threadId") ?? null;
-        const inReplyToMessageId = params.get("inReplyToMessageId") ?? null;
-        const draftId = params.get("draftId") ?? null;
-        const fromEmail = params.get("fromEmail");
-
-        // Decode base64 body
-        let bodyHtml = "";
-        const bodyParam = params.get("body");
-        if (bodyParam) {
-          try {
-            bodyHtml = decodeURIComponent(escape(atob(bodyParam)));
-          } catch {
-            bodyHtml = "";
-          }
-        }
-
-        // Open composer with parsed state
-        useComposerStore.getState().openComposer({
-          mode,
-          to,
-          cc,
-          bcc,
-          subject,
-          bodyHtml,
-          threadId,
-          inReplyToMessageId,
-          draftId,
+        // Take over the message from the window it was popped out from
+        const handover = params.get("handover");
+        if (!handover) throw new Error("No message to open");
+        await receiveInNewWindow(handover, (message) => {
+          useComposerStore.getState().openMessage(message);
+          useComposerStore.getState().setViewMode("fullpage");
         });
-
-        // Set fromEmail and force fullpage mode
-        if (fromEmail) {
-          useComposerStore.getState().setFromEmail(fromEmail);
-        }
-        useComposerStore.getState().setViewMode("fullpage");
       } catch (err) {
         console.error("Failed to initialize composer window:", err);
         setError("Failed to load composer");

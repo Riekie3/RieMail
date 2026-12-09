@@ -8,7 +8,7 @@ import { useAccountStore } from "@/stores/accountStore";
 import { useComposerStore, type ComposerMessage } from "@/stores/composerStore";
 import { useUIStore } from "@/stores/uiStore";
 import { archiveThread } from "@/services/emailActions";
-import { deliverMessage } from "@/services/composer/deliverMessage";
+import { sendAfterUndoDelay } from "@/services/composer/deliverMessage";
 import { buildRawEmail } from "@/utils/emailBuilder";
 import { getReplyHeaders } from "@/services/composer/replyHeaders";
 import { upsertContact } from "@/services/db/contacts";
@@ -191,7 +191,7 @@ export function InlineReply({ thread, messages, accountId, noReply, onSent }: In
       const delaySetting = await getSetting("undo_send_delay_seconds");
       const delay = parseInt(delaySetting ?? "5", 10) * 1000;
 
-      // This reply has no draft: if the send fails, the composer is where it goes back to
+      // This reply has no draft: if it is not sent, the composer is where it goes back to
       const message: ComposerMessage = {
         mode: mode ?? "reply",
         to,
@@ -208,30 +208,17 @@ export function InlineReply({ thread, messages, accountId, noReply, onSent }: In
         signatureId: null,
       };
 
-      const { setUndoSendVisible, setUndoSendTimer } = useComposerStore.getState();
-      setUndoSendVisible(true);
-
-      const timer = setTimeout(async () => {
-        try {
-          if (!(await deliverMessage(accountId, raw, message))) return;
-
-          // Send & archive: remove from inbox if enabled
-          if (useUIStore.getState().sendAndArchive) {
-            try { await archiveThread(accountId, thread.id, []); } catch { /* ignore */ }
-          }
-
-          // Update contacts frequency
-          for (const addr of [...to, ...cc]) {
-            await upsertContact(addr, null);
-          }
-        } catch (err) {
-          console.error("Failed to send inline reply:", err);
-        } finally {
-          setUndoSendVisible(false);
+      sendAfterUndoDelay(accountId, raw, message, delay, async () => {
+        // Send & archive: remove from inbox if enabled
+        if (useUIStore.getState().sendAndArchive) {
+          try { await archiveThread(accountId, thread.id, []); } catch { /* ignore */ }
         }
-      }, delay);
 
-      setUndoSendTimer(timer);
+        // Update contacts frequency
+        for (const addr of [...to, ...cc]) {
+          await upsertContact(addr, null);
+        }
+      });
 
       // Reset state
       editor.commands.setContent("");

@@ -121,6 +121,17 @@ export function startAutoSave(accountId: string): void {
 }
 
 /**
+ * Wait until no save is in progress, so that the draft ID is the current one.
+ */
+export async function settleAutoSave(): Promise<void> {
+  let current: Promise<void>;
+  do {
+    current = saving;
+    await current;
+  } while (current !== saving);
+}
+
+/**
  * Stop auto-saving and clean up.
  */
 export function stopAutoSave(): void {

@@ -1,6 +1,6 @@
 // Modified for RieMail by Rie Sources. See NOTICE.
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { ImapSmtpProvider } from "./imapSmtpProvider";
+import { ImapSmtpProvider, currentDraftId } from "./imapSmtpProvider";
 import { buildRawEmail } from "@/utils/emailBuilder";
 import { headerValue } from "@/test/fakeMessageDb";
 
@@ -36,6 +36,7 @@ vi.mock("../imap/tauriCommands", () => ({
   imapTestConnection: vi.fn(),
   imapAppendMessage: vi.fn(),
   imapDeleteByMessageId: vi.fn(),
+  imapFindByMessageId: vi.fn(),
   smtpSendEmail: vi.fn(),
   smtpTestConnection: vi.fn(),
 }));
@@ -65,6 +66,7 @@ import {
   imapTestConnection,
   imapAppendMessage,
   imapDeleteByMessageId,
+  imapFindByMessageId,
   smtpSendEmail,
   smtpTestConnection,
 } from "../imap/tauriCommands";
@@ -655,6 +657,49 @@ describe("ImapSmtpProvider", () => {
       expect(imapDeleteMessages).toHaveBeenCalledWith(mockImapConfig, "Drafts", [500]);
       expect(server).toHaveLength(1);
       expect(bodies()[0]).toContain("<p>Edited again</p>");
+    });
+
+    it("remembers what replaced a draft known by folder and UID", async () => {
+      const { draftId } = await provider.updateDraft("imap-acc-1-Drafts-501", buildDraft("Edited"));
+
+      // Until sync, the Drafts view still shows the draft that was replaced
+      expect(currentDraftId("imap-acc-1-Drafts-501")).toBe(draftId);
+      expect(currentDraftId("imap-acc-1-Drafts-999")).toBe("imap-acc-1-Drafts-999");
+    });
+
+    it("finds the newest copy of a draft on the server", async () => {
+      const { draftId } = await provider.createDraft(buildDraft("One"));
+      const messageId = server[0]!.messageId;
+      vi.mocked(imapFindByMessageId).mockResolvedValue([3, 9]);
+
+      expect(await provider.findDraftCopy(draftId)).toBe("imap-acc-1-INBOX.Drafts-9");
+      expect(imapFindByMessageId).toHaveBeenCalledWith(mockImapConfig, "INBOX.Drafts", messageId);
+    });
+
+    it("finds nothing for a draft the server no longer has", async () => {
+      vi.mocked(imapFindByMessageId).mockResolvedValue([]);
+
+      expect(await provider.findDraftCopy("imap-draft:gone")).toBeNull();
+    });
+
+    it("waits for a save under way before looking for the newest copy", async () => {
+      const { draftId } = await provider.createDraft(buildDraft("One"));
+      const append = vi.mocked(imapAppendMessage).getMockImplementation()!;
+      let release: () => void = () => {};
+      vi.mocked(imapAppendMessage).mockImplementationOnce(async (...args) => {
+        await new Promise<void>((resolve) => { release = resolve; });
+        await append(...args);
+      });
+      vi.mocked(imapFindByMessageId).mockImplementation(async () => server.map((m) => m.uid));
+
+      const saving = provider.updateDraft(draftId, buildDraft("Two"));
+      const finding = provider.findDraftCopy(draftId);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      release();
+      await saving;
+
+      expect(await finding).toBe(`imap-acc-1-INBOX.Drafts-${server[0]!.uid}`);
+      expect(bodies()[0]).toContain("<p>Two</p>");
     });
 
     it("deletes a draft by parsed message ID", async () => {
