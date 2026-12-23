@@ -202,6 +202,7 @@ export function InlineReply({ thread, messages, accountId, noReply, onSent }: In
         threadId: thread.id,
         inReplyToMessageId: lastMessage?.id ?? null,
         draftId: null,
+        draftKey: null,
         fromEmail: null,
         attachments: [],
         signatureHtml,

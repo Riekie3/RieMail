@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 /**
  * Store the messages found by an IMAP delta sync, and remove those it finds
  * deleted on the server.
@@ -55,6 +56,8 @@ export interface DeltaBatch {
   folderLabels: Map<string, string>;
   /** Folders whose UIDs the server has reassigned. */
   renumberedFolders: Set<string>;
+  /** Filled with the messages this PC did not have, in any folder. */
+  arrivals?: ParsedMessage[];
 }
 
 /** Message-IDs are saved with or without angle brackets depending on the source. */
@@ -419,6 +422,11 @@ export async function storeDeltaMessages(batch: DeltaBatch): Promise<ParsedMessa
     return change;
   };
 
+  const isHeld = (id: string) => {
+    const rfcId = batch.imapMessages.get(id)?.message_id;
+    return local.byId.has(id) || !!(rfcId && local.byRfcId.has(normalizeMessageId(rfcId)));
+  };
+
   const storedMessages: ParsedMessage[] = [];
   for (const [id, threadId] of placement) {
     const message = batch.parsed.get(id);
@@ -426,6 +434,7 @@ export async function storeDeltaMessages(batch: DeltaBatch): Promise<ParsedMessa
     message.threadId = threadId;
     changeFor(threadId).incoming.push(message);
     storedMessages.push(message);
+    if (!isHeld(id)) batch.arrivals?.push(message);
   }
   for (const row of replacedRows) {
     changeFor(row.thread_id).replaced.push(row);

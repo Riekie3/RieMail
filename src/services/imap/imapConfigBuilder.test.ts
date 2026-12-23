@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { describe, it, expect } from "vitest";
 import { buildImapConfig, buildSmtpConfig } from "./imapConfigBuilder";
 import { createMockDbAccount } from "@/test/mocks";
@@ -110,6 +111,13 @@ describe("buildSmtpConfig", () => {
     const account = createMockDbAccount({ smtp_security: "ssl" });
     const config = buildSmtpConfig(account);
     expect(config.security).toBe("tls");
+  });
+
+  it("sends with the separate SMTP password when the account has one", () => {
+    const account = createMockDbAccount({ smtp_password: "outgoing-secret" });
+
+    expect(buildSmtpConfig(account).password).toBe("outgoing-secret");
+    expect(buildImapConfig(account).password).toBe("secret123");
   });
 
   it("uses accessToken override for oauth2 SMTP", () => {

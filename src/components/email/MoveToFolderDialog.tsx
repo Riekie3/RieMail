@@ -3,14 +3,11 @@ import { useState, useRef, useCallback, useMemo } from "react";
 import { CSSTransition } from "react-transition-group";
 import { useLabelStore } from "@/stores/labelStore";
 import { useAccountStore } from "@/stores/accountStore";
-import { useThreadStore } from "@/stores/threadStore";
 import {
   archiveThread,
   trashThread,
   spamThread,
-  addThreadLabel,
-  removeThreadLabel,
-  moveThread,
+  moveThreadToLabel,
 } from "@/services/emailActions";
 import {
   Inbox,
@@ -56,13 +53,6 @@ export function MoveToFolderDialog({
   const listRef = useRef<HTMLDivElement>(null);
   const labels = useLabelStore((s) => s.labels);
   const activeAccountId = useAccountStore((s) => s.activeAccountId);
-  const accounts = useAccountStore((s) => s.accounts);
-
-  const account = useMemo(
-    () => accounts.find((a) => a.id === activeAccountId),
-    [accounts, activeAccountId],
-  );
-  const isImap = account?.provider === "imap";
 
   // Build the full destination list: system destinations + user labels
   const destinations = useMemo(() => {
@@ -94,35 +84,15 @@ export function MoveToFolderDialog({
           await trashThread(activeAccountId, threadId, []);
         } else if (dest.id === "SPAM") {
           await spamThread(activeAccountId, threadId, [], true);
-        } else if (dest.id === "INBOX") {
-          if (isImap) {
-            await moveThread(activeAccountId, threadId, [], "INBOX");
-          } else {
-            // Gmail: add INBOX label (un-archive)
-            await addThreadLabel(activeAccountId, threadId, "INBOX");
-          }
-        } else if (dest.type === "label") {
-          if (isImap) {
-            // IMAP: move to folder. The label's id is the folder path for IMAP accounts.
-            await moveThread(activeAccountId, threadId, [], dest.id);
-          } else {
-            // Gmail: add destination label + remove from current location (archive)
-            await addThreadLabel(activeAccountId, threadId, dest.id);
-            // Remove INBOX to complete the "move" semantics
-            const thread = useThreadStore
-              .getState()
-              .threads.find((t) => t.id === threadId);
-            if (thread?.labelIds.includes("INBOX")) {
-              await removeThreadLabel(activeAccountId, threadId, "INBOX");
-            }
-          }
+        } else {
+          await moveThreadToLabel(activeAccountId, threadId, dest.id);
         }
       }
 
       // Refresh thread list
       window.dispatchEvent(new Event("riemail-sync-done"));
     },
-    [activeAccountId, threadIds, isImap, onClose],
+    [activeAccountId, threadIds, onClose],
   );
 
   const handleKeyDown = useCallback(

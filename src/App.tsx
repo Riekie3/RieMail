@@ -13,6 +13,7 @@ import { useAccountStore } from "./stores/accountStore";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { runMigrations } from "./services/db/migrations";
 import { getAllAccounts } from "./services/db/accounts";
+import { startDataFileSaver, stopDataFileSaver } from "./services/dataFiles";
 import { getSetting } from "./services/db/settings";
 import {
   startBackgroundSync,
@@ -313,7 +314,7 @@ export default function App() {
 
         // Fetch send-as aliases for each active email account (skip CalDAV-only)
         const activeIds = mapped.filter((a) => a.isActive).map((a) => a.id);
-        const emailAccountIds = mapped.filter((a) => a.isActive && a.provider !== "caldav").map((a) => a.id);
+        const emailAccountIds = mapped.filter((a) => a.isActive && (a.provider === "gmail_api" || a.provider === undefined)).map((a) => a.id);
         for (const accountId of emailAccountIds) {
           try {
             const client = await getGmailClient(accountId);
@@ -335,6 +336,7 @@ export default function App() {
         startBundleChecker();
         startQueueProcessor();
         startPreCacheManager();
+        startDataFileSaver();
 
         // Initialize notifications
         await initNotifications();
@@ -374,6 +376,7 @@ export default function App() {
       stopBundleChecker();
       stopQueueProcessor();
       stopPreCacheManager();
+      stopDataFileSaver();
       stopUpdateChecker();
       unregisterComposeShortcut();
       deepLinkCleanupRef.current?.();
@@ -513,7 +516,7 @@ export default function App() {
       syncAccount(newest.id);
 
       // Fetch send-as aliases in the background (non-blocking, skip CalDAV-only accounts)
-      if (newest.provider !== "caldav") {
+      if (newest.provider === "gmail_api" || newest.provider === undefined) {
         getGmailClient(newest.id)
           .then((client) => fetchSendAsAliases(client, newest.id))
           .catch((err) => console.warn(`Failed to fetch send-as aliases for new account:`, err));

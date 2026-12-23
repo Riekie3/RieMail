@@ -294,15 +294,6 @@ pub async fn imap_sync_folder(
 }
 
 #[tauri::command]
-pub async fn imap_raw_fetch_diagnostic(
-    config: ImapConfig,
-    folder: String,
-    uid_range: String,
-) -> Result<String, String> {
-    imap_client::raw_fetch_diagnostic(&config, &folder, &uid_range).await
-}
-
-#[tauri::command]
 pub async fn imap_delta_check(
     config: ImapConfig,
     folders: Vec<DeltaCheckRequest>,

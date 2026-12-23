@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { useComposerStore } from "@/stores/composerStore";
 import { createDraft, updateDraft } from "@/services/emailActions";
 import { createFakeMessageDb, headerValue } from "@/test/fakeMessageDb";
-import { startAutoSave, stopAutoSave, settleAutoSave } from "./draftAutoSave";
+import { startAutoSave, stopAutoSave, settleAutoSave, finishAutoSave } from "./draftAutoSave";
 
 const mocks = vi.hoisted(() => ({ getDb: vi.fn() }));
 vi.mock("@/services/db/connection", () => ({ getDb: mocks.getDb }));
@@ -187,6 +187,24 @@ describe("draftAutoSave", () => {
     await vi.advanceTimersByTimeAsync(3500);
 
     expect(useComposerStore.getState().draftId).toBe("draft-2");
+  });
+
+  it("records the draft of a first save that is still running when the message is sent", async () => {
+    let finish: () => void = () => {};
+    vi.mocked(createDraft).mockImplementationOnce(
+      () => new Promise((resolve) => {
+        finish = () => resolve({ success: true, data: { draftId: "draft-late" } });
+      }),
+    );
+    startAutoSave("account-1");
+    useComposerStore.getState().setBodyHtml("<p>One</p>");
+    await vi.advanceTimersByTimeAsync(3500);
+
+    const finished = finishAutoSave();
+    finish();
+    await finished;
+
+    expect(useComposerStore.getState().draftId).toBe("draft-late");
   });
 
   it("waits for a slow save before saving again", async () => {

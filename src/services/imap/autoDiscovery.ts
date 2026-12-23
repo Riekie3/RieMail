@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 export type SecurityType = "ssl" | "starttls" | "none";
 export type AuthMethod = "password" | "oauth2";
 
@@ -228,6 +229,11 @@ export function discoverSettings(email: string): WellKnownProviderResult | null 
 /**
  * Get the default SMTP port for a given security type.
  */
+export function getDefaultIncomingPort(type: "imap" | "pop3", security: SecurityType): number {
+  if (type === "imap") return getDefaultImapPort(security);
+  return security === "ssl" ? 995 : 110;
+}
+
 export function getDefaultSmtpPort(security: SecurityType): number {
   switch (security) {
     case "ssl":

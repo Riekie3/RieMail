@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 /**
  * Send a written message once the undo delay is over, and keep it if that fails.
  *
@@ -17,7 +18,7 @@ async function saveAsDraft(
   try {
     const result = message.draftId
       ? await updateDraft(accountId, message.draftId, raw, threadId)
-      : await createDraft(accountId, raw, threadId);
+      : await createDraft(accountId, raw, threadId, message.draftKey ?? undefined);
     const data = result.data as { draftId?: string } | undefined;
     return data?.draftId ?? message.draftId;
   } catch (err) {
@@ -42,6 +43,7 @@ async function deliverMessage(
       raw,
       message.threadId ?? undefined,
       message.draftId ?? undefined,
+      message.draftKey ?? undefined,
     );
     if (result.success) return true;
     error = result.error ?? "Unknown error";

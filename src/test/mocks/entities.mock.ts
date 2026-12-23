@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import type { ParsedMessage } from "@/services/gmail/messageParser";
 import type { GmailMessage } from "@/services/gmail/client";
 import type { DbAccount } from "@/services/db/accounts";
@@ -114,6 +115,7 @@ export function createMockGmailAccount(
     smtp_security: null,
     auth_method: "oauth",
     imap_password: null,
+    smtp_password: null,
     oauth_provider: null,
     oauth_client_id: null,
     oauth_client_secret: null,
@@ -154,6 +156,7 @@ export function createMockImapAccount(
     smtp_security: "tls",
     auth_method: "password",
     imap_password: "enc:secret-password",
+    smtp_password: null,
     oauth_provider: null,
     oauth_client_id: null,
     oauth_client_secret: null,
@@ -194,6 +197,7 @@ export function createMockDbAccount(
     smtp_security: "starttls",
     auth_method: "password",
     imap_password: "secret123",
+    smtp_password: null,
     oauth_provider: null,
     oauth_client_id: null,
     oauth_client_secret: null,

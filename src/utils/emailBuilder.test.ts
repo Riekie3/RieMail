@@ -3,6 +3,19 @@ import { describe, it, expect } from "vitest";
 import { buildRawEmail } from "./emailBuilder";
 
 describe("emailBuilder", () => {
+  it("does not let a line break add a header", () => {
+    const raw = buildRawEmail({
+      from: "me@example.com",
+      to: ["a@example.com\r\nBcc: b@example.com"],
+      subject: "hi\r\nBcc: c@example.com",
+      htmlBody: "x",
+    });
+    const decoded = atob(raw.replace(/-/g, "+").replace(/_/g, "/"));
+
+    expect(decoded).not.toMatch(/^Bcc:/m);
+    expect(decoded).toContain("Subject: hi Bcc: c@example.com");
+  });
+
   it("builds a basic email", () => {
     const raw = buildRawEmail({
       from: "sender@example.com",

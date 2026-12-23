@@ -97,8 +97,8 @@ For non-Gmail providers (Outlook, Yahoo, iCloud, Fastmail, etc.):
 
 To enable AI features, add your API key for one or more providers in Settings:
 
-- **Anthropic Claude** -- [Get API key](https://console.anthropic.com/) -- Haiku 4.5 (default), Sonnet 4, Opus 4
-- **OpenAI** -- [Get API key](https://platform.openai.com/) -- GPT-4o Mini (default), GPT-4o, GPT-4.1 series
-- **Google Gemini** -- [Get API key](https://aistudio.google.com/) -- 2.5 Flash (default), 2.5 Pro
+- **Anthropic Claude** -- [Get API key](https://console.anthropic.com/) -- Haiku 5.5 (default), Sonnet 5.6, Opus 5.6
+- **OpenAI** -- [Get API key](https://platform.openai.com/) -- GPT-6 Luna (default), GPT-6.1 Terra, GPT-6.2 Sol
+- **Google Gemini** -- [Get API key](https://aistudio.google.com/) -- 3.5 Flash-Lite (default), 3.8 Flash, 3.1 Pro (preview)
 
 After adding an API key, select which model to use for each provider in Settings > AI.

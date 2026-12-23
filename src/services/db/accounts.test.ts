@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import {
   getAllAccounts,
   getAccount,
@@ -172,7 +173,31 @@ describe("accounts", () => {
         "enc:my-app-password", // encrypted
         null, // imap_username
         0, // accept_invalid_certs
+        null, // smtp_password: sending uses the same password
       ]);
+    });
+
+    it("stores a separate SMTP password encrypted", async () => {
+      mockExecute.mockResolvedValue(undefined);
+
+      await insertImapAccount({
+        id: "new-imap-3",
+        email: "user@example.com",
+        displayName: null,
+        avatarUrl: null,
+        imapHost: "imap.example.com",
+        imapPort: 993,
+        imapSecurity: "ssl",
+        smtpHost: "smtp.example.com",
+        smtpPort: 465,
+        smtpSecurity: "ssl",
+        authMethod: "password",
+        password: "incoming",
+        smtpPassword: "outgoing",
+      });
+
+      const [, params] = mockExecute.mock.calls[0] as [string, unknown[]];
+      expect(params.at(-1)).toBe("enc:outgoing");
     });
 
     it("inserts IMAP account with custom username", async () => {

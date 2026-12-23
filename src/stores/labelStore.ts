@@ -1,7 +1,11 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { create } from "zustand";
 import { getLabelsForAccount, deleteLabel as dbDeleteLabel, updateLabelSortOrder } from "@/services/db/labels";
 import { upsertLabel } from "@/services/db/labels";
 import { getGmailClient } from "@/services/gmail/tokenManager";
+import { getDb } from "@/services/db/connection";
+import { LOCAL_FOLDER_PREFIX } from "@/services/pop3/popStore";
+import { useAccountStore } from "@/stores/accountStore";
 
 export interface Label {
   id: string;
@@ -44,6 +48,11 @@ interface LabelState {
   reorderLabels: (accountId: string, labelIds: string[]) => Promise<void>;
 }
 
+/** A POP account's folders exist only on this PC. */
+function isPop(accountId: string): boolean {
+  return useAccountStore.getState().accounts.some((a) => a.id === accountId && a.provider === "pop3");
+}
+
 export const useLabelStore = create<LabelState>((set, get) => ({
   labels: [],
   isLoading: false,
@@ -73,6 +82,20 @@ export const useLabelStore = create<LabelState>((set, get) => ({
   clearLabels: () => set({ labels: [], isLoading: false }),
 
   createLabel: async (accountId: string, name: string, color?: { textColor: string; backgroundColor: string }) => {
+    if (isPop(accountId)) {
+      const id = `folder-${crypto.randomUUID()}`;
+      await upsertLabel({
+        id,
+        accountId,
+        name,
+        type: "user",
+        colorBg: color?.backgroundColor,
+        colorFg: color?.textColor,
+        imapFolderPath: `${LOCAL_FOLDER_PREFIX}${id}`,
+      });
+      await get().loadLabels(accountId);
+      return;
+    }
     const client = await getGmailClient(accountId);
     const gmailLabel = await client.createLabel(name, color);
     await upsertLabel({
@@ -87,6 +110,20 @@ export const useLabelStore = create<LabelState>((set, get) => ({
   },
 
   updateLabel: async (accountId: string, labelId: string, updates: { name?: string; color?: { textColor: string; backgroundColor: string } | null }) => {
+    if (isPop(accountId)) {
+      const current = get().labels.find((l) => l.id === labelId);
+      const keep = updates.color === undefined;
+      await upsertLabel({
+        id: labelId,
+        accountId,
+        name: updates.name ?? current?.name ?? "Folder",
+        type: "user",
+        colorBg: keep ? current?.colorBg : updates.color?.backgroundColor,
+        colorFg: keep ? current?.colorFg : updates.color?.textColor,
+      });
+      await get().loadLabels(accountId);
+      return;
+    }
     const client = await getGmailClient(accountId);
     const gmailLabel = await client.updateLabel(labelId, updates);
     await upsertLabel({
@@ -101,6 +138,19 @@ export const useLabelStore = create<LabelState>((set, get) => ({
   },
 
   deleteLabel: async (accountId: string, labelId: string) => {
+    if (isPop(accountId)) {
+      // The folder's mail goes back to the Inbox rather than out of sight
+      const db = await getDb();
+      await db.execute(
+        `INSERT OR IGNORE INTO thread_labels (account_id, thread_id, label_id)
+         SELECT account_id, thread_id, 'INBOX' FROM thread_labels WHERE account_id = $1 AND label_id = $2`,
+        [accountId, labelId],
+      );
+      await db.execute("DELETE FROM thread_labels WHERE account_id = $1 AND label_id = $2", [accountId, labelId]);
+      await dbDeleteLabel(accountId, labelId);
+      await get().loadLabels(accountId);
+      return;
+    }
     const client = await getGmailClient(accountId);
     await client.deleteLabel(labelId);
     await dbDeleteLabel(accountId, labelId);

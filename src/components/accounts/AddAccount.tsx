@@ -5,9 +5,18 @@ import { startOAuthFlow } from "@/services/gmail/auth";
 import { insertAccount } from "@/services/db/accounts";
 import { getClientId, getClientSecret } from "@/services/gmail/tokenManager";
 import { useAccountStore } from "@/stores/accountStore";
+import {
+  DataFilePicker,
+  applyDataFileChoice,
+  openChosenDataFile,
+  openDataFileFromDisk,
+} from "./DataFilePicker";
+import { findAccountFromDataFile } from "@/services/dataFiles";
 import { Modal } from "@/components/ui/Modal";
 import { SetupClientId } from "./SetupClientId";
 import { AddImapAccount } from "./AddImapAccount";
+import { WlmImport } from "./WlmImport";
+import { PstImport } from "./PstImport";
 import { AddCalDavAccount } from "./AddCalDavAccount";
 import { getCurrentUnixTimestamp } from "@/utils/timestamp";
 
@@ -16,7 +25,7 @@ interface AddAccountProps {
   onSuccess: () => void;
 }
 
-type View = "select-provider" | "gmail" | "imap" | "caldav";
+type View = "select-provider" | "gmail" | "imap" | "caldav" | "wlm" | "pst";
 
 export function AddAccount({ onClose, onSuccess }: AddAccountProps) {
   const [view, setView] = useState<View>("select-provider");
@@ -25,7 +34,17 @@ export function AddAccount({ onClose, onSuccess }: AddAccountProps) {
   >("idle");
   const [error, setError] = useState<string | null>(null);
   const [needsSetup, setNeedsSetup] = useState(false);
+  const [dataFile, setDataFile] = useState("");
   const addAccount = useAccountStore((s) => s.addAccount);
+
+  const handleOpenDataFile = async () => {
+    setError(null);
+    try {
+      if ((await openDataFileFromDisk()) !== null) onSuccess();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   const handleAddGmailAccount = async () => {
     setStatus("checking");
@@ -38,7 +57,13 @@ export function AddAccount({ onClose, onSuccess }: AddAccountProps) {
 
       const { tokens, userInfo } = await startOAuthFlow(clientId, clientSecret);
 
-      const accountId = crypto.randomUUID();
+      const chosen = await openChosenDataFile(dataFile);
+      if (chosen === null) {
+        setStatus("idle");
+        return;
+      }
+      const waiting = await findAccountFromDataFile(userInfo.email);
+      const accountId = waiting ?? crypto.randomUUID();
       const expiresAt = getCurrentUnixTimestamp() + tokens.expires_in;
 
       await insertAccount({
@@ -50,6 +75,12 @@ export function AddAccount({ onClose, onSuccess }: AddAccountProps) {
         refreshToken: tokens.refresh_token ?? "",
         tokenExpiresAt: expiresAt,
       });
+
+      if (!waiting) {
+        await applyDataFileChoice(accountId, userInfo.email, chosen).catch((err) => {
+          console.error("Could not use the data file:", err);
+        });
+      }
 
       addAccount({
         id: accountId,
@@ -105,6 +136,14 @@ export function AddAccount({ onClose, onSuccess }: AddAccountProps) {
     );
   }
 
+  if (view === "wlm") {
+    return <WlmImport onClose={onSuccess} />;
+  }
+
+  if (view === "pst") {
+    return <PstImport onClose={onSuccess} />;
+  }
+
   if (view === "gmail") {
     return (
       <Modal isOpen={true} onClose={onClose} title="Add Gmail Account" width="w-full max-w-md">
@@ -118,6 +157,10 @@ export function AddAccount({ onClose, onSuccess }: AddAccountProps) {
               {error}
             </div>
           )}
+
+          <div className="mb-4">
+            <DataFilePicker value={dataFile} onChange={setDataFile} />
+          </div>
 
           {status === "authenticating" && (
             <div className="text-center py-4 text-text-secondary text-sm">
@@ -216,7 +259,7 @@ export function AddAccount({ onClose, onSuccess }: AddAccountProps) {
             </div>
             <div className="flex-1 min-w-0">
               <div className="text-sm font-medium text-text-primary group-hover:text-accent transition-colors">
-                IMAP / SMTP
+                IMAP or POP
               </div>
               <div className="text-xs text-text-tertiary mt-0.5">
                 Connect any email provider with manual server configuration
@@ -240,6 +283,31 @@ export function AddAccount({ onClose, onSuccess }: AddAccountProps) {
               </div>
             </div>
           </button>
+        </div>
+
+        <div className="border-t border-border-primary mt-4 pt-3">
+          <button
+            onClick={handleOpenDataFile}
+            className="text-sm text-accent hover:text-accent-hover transition-colors"
+          >
+            Open a data file…
+          </button>
+          <p className="text-xs text-text-tertiary mt-0.5">
+            Bring back mail saved on this or another PC, without adding an account first
+          </p>
+          <button
+            onClick={() => setView("wlm")}
+            className="text-sm text-accent hover:text-accent-hover transition-colors mt-2"
+          >
+            Import from Windows Live Mail…
+          </button>
+          <button
+            onClick={() => setView("pst")}
+            className="block text-sm text-accent hover:text-accent-hover transition-colors mt-1"
+          >
+            Import from Outlook (.pst)…
+          </button>
+          {error && <p className="text-xs text-danger mt-1">{error}</p>}
         </div>
 
         <div className="flex justify-end mt-4">

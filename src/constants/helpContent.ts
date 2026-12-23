@@ -116,9 +116,9 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         id: "add-account",
         icon: MailPlus,
         title: "Add your email account",
-        summary: "Connect a Gmail or IMAP/SMTP account to start using the app.",
+        summary: "Connect a Gmail, IMAP or POP account to start using the app.",
         description:
-          "Click the account switcher at the top of the sidebar to add an account. For Gmail, follow the OAuth sign-in flow using your own Google Cloud credentials. For other providers (Outlook, Yahoo, iCloud, Fastmail, etc.), choose 'Add IMAP Account' and enter your email and password — server settings are auto-discovered for popular providers. You can add multiple accounts of any type and switch between them instantly. Each account syncs independently with its own inbox, labels, and settings.",
+          "Click the account switcher at the top of the sidebar to add an account. For Gmail, follow the OAuth sign-in flow using your own Google Cloud credentials. For other providers (Outlook, Yahoo, iCloud, Fastmail, etc.), choose 'IMAP or POP' and enter your email and password — server settings are auto-discovered for popular providers. You can add multiple accounts of any type and switch between them instantly. Each account syncs independently with its own inbox, labels, and settings.",
         tips: [
           { text: "The account switcher is always visible at the top of the sidebar." },
           { text: "Gmail accounts use OAuth; IMAP accounts use password or app-password." },
@@ -166,7 +166,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         title: "IMAP/SMTP account setup",
         summary: "Add a non-Gmail email account via IMAP and SMTP.",
         description:
-          "To add an IMAP/SMTP account, click 'Add IMAP Account' in the account switcher. The setup wizard has four steps: (1) enter your email, display name, and password or OAuth2 credentials; (2) configure IMAP server settings (host, port, security); (3) configure SMTP server settings; (4) test the connection. For popular providers like Outlook, Yahoo, iCloud, Fastmail, Zoho, AOL, and GMX, server settings are auto-discovered when you enter your email address. Outlook/Hotmail accounts require OAuth2 authentication (basic password auth is disabled by Microsoft). Yahoo supports both OAuth2 and app passwords. Your credentials are encrypted with AES-256-GCM before being stored locally.",
+          "To add an IMAP/SMTP account, choose 'Add Account' and then 'IMAP or POP'. The setup wizard has four steps: (1) enter your email, display name, and password or OAuth2 credentials; (2) configure IMAP server settings (host, port, security); (3) configure SMTP server settings; (4) test the connection. For popular providers like Outlook, Yahoo, iCloud, Fastmail, Zoho, AOL, and GMX, server settings are auto-discovered when you enter your email address. Outlook/Hotmail accounts require OAuth2 authentication (basic password auth is disabled by Microsoft). Yahoo supports both OAuth2 and app passwords. Your credentials are encrypted with AES-256-GCM before being stored locally.",
         tips: [
           { text: "Auto-discovery works for Outlook, Yahoo, iCloud, Fastmail, Zoho, AOL, and GMX." },
           { text: "Outlook/Hotmail requires OAuth2 — register an app in Azure Portal to get a Client ID." },
@@ -180,12 +180,55 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         relatedSettingsTab: "accounts",
       },
       {
+        id: "pop-setup",
+        icon: Server,
+        title: "POP account setup",
+        summary: "Download mail to this PC and keep it in a data file.",
+        description:
+          "Choose 'IMAP or POP' when adding an account, then set the account type to POP3 on the Incoming step. POP mail is downloaded to this PC, so a POP account needs a data file: make a new one, or pick one you already have. Choose whether to keep a copy on the server, delete it once downloaded, or delete it after 14 or 30 days. Folders, rules, drafts and sent mail are kept on this PC.",
+        tips: [
+          { text: "The usual ports are 995 with SSL/TLS, or 110 without." },
+          { text: "POP signs in with a password; some providers require an app password." },
+          { text: "Keeping a copy on the server lets your phone or webmail see the same mail." },
+        ],
+        relatedSettingsTab: "accounts",
+      },
+      {
+        id: "data-files",
+        icon: Server,
+        title: "Data files, backup and moving to another PC",
+        summary: "Keep mail in a file you choose, and open it on any PC.",
+        description:
+          "A data file (.riemail) holds the mail, folders, rules and settings of one or more accounts, in any folder or drive you choose. In Settings, under Accounts, Data Files: 'Add data file' opens an existing one, 'New data file' makes one, and 'Back up' saves a copy. To move to another PC, close RieMail, copy the file over and add it there: the mail shows straight away. Passwords are never stored in the file, so enter each once to receive and send again.",
+        tips: [
+          { text: "Do not use the same data file on two PCs at the same time." },
+          { text: "A backup of a file that is still open can be used after closing the original." },
+          { text: "Attachments of IMAP and Gmail mail stay on the server, not in the file." },
+          { text: "Gmail accounts opened from a data file need to be re-authorized." },
+        ],
+        relatedSettingsTab: "accounts",
+      },
+      {
+        id: "import-mail",
+        icon: MailPlus,
+        title: "Import from Windows Live Mail or Outlook",
+        summary: "Bring your folders and mail over from your old mail program.",
+        description:
+          "Both imports are under Add Account and under Settings, Accounts, Data Files, and neither changes the original. For Windows Live Mail, choose the folder that holds one folder for each account: POP accounts, their server settings and all folders are brought over. For Outlook, close Outlook and choose a .pst file, then give the email address its mail belongs to. Passwords cannot be brought over: enter them afterwards to receive and send.",
+        tips: [
+          { text: "Importing the same mail twice does not repeat it." },
+          { text: "Outlook contacts, calendars and tasks are not imported." },
+          { text: "Windows Live Mail files do not record what was read, so all arrives as read." },
+        ],
+        relatedSettingsTab: "accounts",
+      },
+      {
         id: "outlook-setup",
         icon: Server,
         title: "Outlook account setup",
         summary: "Step-by-step guide to connect an Outlook, Hotmail, or Live account.",
         description:
-          "Microsoft requires OAuth2 for Outlook/Hotmail/Live accounts — basic passwords are disabled. You need to register an app in Azure Portal to get a Client ID. Here's how: (1) Join the Microsoft 365 Developer Program at developer.microsoft.com/microsoft-365/dev-program to get a free Azure tenant — creating apps outside a directory is deprecated. (2) Sign into portal.azure.com with your M365 developer account (admin@yourname.onmicrosoft.com), not your personal Outlook account. (3) Go to Microsoft Entra ID → App registrations → New registration. Name it anything, set 'Supported account types' to 'Accounts in any organizational directory and personal Microsoft accounts', and set Redirect URI to 'Mobile and desktop applications' → http://localhost:17248. (4) Copy the Application (client) ID from the Overview page. (5) Go to API permissions → Add a permission → Microsoft Graph → Delegated permissions → add: offline_access, email, openid, profile, User.Read. If you can find 'Office 365 Exchange Online' under 'APIs my organization uses', add IMAP.AccessAsUser.All and SMTP.Send from there too. If not, add them via Manifest JSON (see tips). (6) Go to Authentication (left sidebar) → scroll to 'Advanced settings' → set 'Allow public client flows' to Yes → Save. (7) In the app, choose Add IMAP Account, enter your personal Outlook email, paste the Client ID, leave Client Secret blank, and click 'Sign in with Microsoft'. Server settings are auto-filled (IMAP: imap-mail.outlook.com:993 SSL, SMTP: smtp-mail.outlook.com:587 STARTTLS). Note: new Outlook.com accounts may take up to 24 hours before IMAP/SMTP access is activated by Microsoft.",
+          "Microsoft requires OAuth2 for Outlook/Hotmail/Live accounts — basic passwords are disabled. You need to register an app in Azure Portal to get a Client ID. Here's how: (1) Join the Microsoft 365 Developer Program at developer.microsoft.com/microsoft-365/dev-program to get a free Azure tenant — creating apps outside a directory is deprecated. (2) Sign into portal.azure.com with your M365 developer account (admin@yourname.onmicrosoft.com), not your personal Outlook account. (3) Go to Microsoft Entra ID → App registrations → New registration. Name it anything, set 'Supported account types' to 'Accounts in any organizational directory and personal Microsoft accounts', and set Redirect URI to 'Mobile and desktop applications' → http://localhost:17248. (4) Copy the Application (client) ID from the Overview page. (5) Go to API permissions → Add a permission → Microsoft Graph → Delegated permissions → add: offline_access, email, openid, profile, User.Read. If you can find 'Office 365 Exchange Online' under 'APIs my organization uses', add IMAP.AccessAsUser.All and SMTP.Send from there too. If not, add them via Manifest JSON (see tips). (6) Go to Authentication (left sidebar) → scroll to 'Advanced settings' → set 'Allow public client flows' to Yes → Save. (7) In the app, choose Add Account, then IMAP or POP, enter your personal Outlook email, paste the Client ID, leave Client Secret blank, and click 'Sign in with Microsoft'. Server settings are auto-filled (IMAP: imap-mail.outlook.com:993 SSL, SMTP: smtp-mail.outlook.com:587 STARTTLS). Note: new Outlook.com accounts may take up to 24 hours before IMAP/SMTP access is activated by Microsoft.",
         tips: [
           { text: "Join the M365 Developer Program for a free Azure tenant to register apps." },
           { text: "Sign into Azure Portal with your M365 dev account, not your personal Outlook." },
@@ -765,12 +808,12 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         title: "AI overview",
         summary: "Choose your AI provider and bring your own key.",
         description:
-          "The app supports three AI providers: Anthropic Claude, OpenAI GPT, and Google Gemini. You bring your own API key, which means your email data is sent directly to the provider's API — there's no middleman or third-party server involved. API keys are stored securely in your local database. AI features include thread summaries, smart replies, compose assistance, text transformation, and natural language inbox queries. You can enable or disable AI features globally, and choose which provider to use.",
+          "The app supports Anthropic Claude, OpenAI GPT, Google Gemini and a local model (such as Ollama). For the cloud providers you bring your own API key, which means your email data is sent directly to the provider's API — there's no middleman or third-party server involved. API keys are stored securely in your local database. AI features include thread summaries, smart replies, compose assistance, text transformation, and natural language inbox queries. You can enable or disable AI features globally, and choose which provider to use.",
         tips: [
           { text: "Add your API key in Settings > AI." },
           { text: "Supported providers: Claude, OpenAI, and Gemini." },
           {
-            text: "Choose which model to use for each provider in Settings (e.g., Claude Haiku 4.5, GPT-4o Mini, Gemini 2.5 Flash).",
+            text: "Choose which model to use for each provider in Settings (e.g., Claude Haiku 5.5, GPT-6 Luna, Gemini 3.5 Flash-Lite).",
           },
           { text: "Your data goes directly to the provider API — no middleman." },
           { text: "API keys are stored securely in your local database." },

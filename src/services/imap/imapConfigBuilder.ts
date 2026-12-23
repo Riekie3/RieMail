@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import type { DbAccount } from "../db/accounts";
 import type { ImapConfig, SmtpConfig } from "./tauriCommands";
 
@@ -56,7 +57,8 @@ export function buildImapConfig(
 
 /**
  * Build a SmtpConfig from a DbAccount's SMTP fields.
- * Assumes the account's imap_password has already been decrypted.
+ * Assumes the account's passwords have already been decrypted. The IMAP password
+ * is used unless the account has its own SMTP password.
  *
  * For OAuth2 accounts, pass a fresh `accessToken` obtained from
  * `ensureFreshToken()` — it will be used as the password field.
@@ -73,7 +75,7 @@ export function buildSmtpConfig(
   const password =
     authMethod === "oauth2" && accessToken
       ? accessToken
-      : account.imap_password ?? "";
+      : account.smtp_password || account.imap_password || "";
 
   return {
     host: account.smtp_host,

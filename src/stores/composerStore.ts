@@ -25,6 +25,7 @@ export type ComposerMessage = Pick<
   | "threadId"
   | "inReplyToMessageId"
   | "draftId"
+  | "draftKey"
   | "fromEmail"
   | "attachments"
   | "signatureHtml"
@@ -65,6 +66,8 @@ export interface ComposerState {
   inReplyToMessageId: string | null;
   showCcBcc: boolean;
   draftId: string | null;
+  /** Names the message being written while its draft has no ID yet (offline). */
+  draftKey: string | null;
   attachments: ComposerAttachment[];
   lastSavedAt: number | null;
   isSaving: boolean;
@@ -94,6 +97,7 @@ export interface ComposerState {
   setBodyHtml: (bodyHtml: string) => void;
   setShowCcBcc: (show: boolean) => void;
   setDraftId: (id: string | null) => void;
+  setDraftKey: (key: string) => void;
   addAttachment: (attachment: ComposerAttachment) => void;
   removeAttachment: (id: string) => void;
   clearAttachments: () => void;
@@ -143,6 +147,7 @@ export const useComposerStore = create<ComposerState>((set) => ({
   inReplyToMessageId: null,
   showCcBcc: false,
   draftId: null,
+  draftKey: null,
   attachments: [],
   viewMode: "modal",
   fromEmail: null,
@@ -166,6 +171,7 @@ export const useComposerStore = create<ComposerState>((set) => ({
       inReplyToMessageId: opts?.inReplyToMessageId ?? null,
       showCcBcc: (opts?.cc?.length ?? 0) > 0 || (opts?.bcc?.length ?? 0) > 0,
       draftId: opts?.draftId ?? null,
+      draftKey: null,
       viewMode: "modal",
       fromEmail: null,
       attachments: [],
@@ -189,6 +195,7 @@ export const useComposerStore = create<ComposerState>((set) => ({
       inReplyToMessageId: null,
       showCcBcc: false,
       draftId: null,
+      draftKey: null,
       viewMode: "modal",
       fromEmail: null,
       attachments: [],
@@ -204,6 +211,7 @@ export const useComposerStore = create<ComposerState>((set) => ({
   setBodyHtml: (bodyHtml) => set({ bodyHtml }),
   setShowCcBcc: (showCcBcc) => set({ showCcBcc }),
   setDraftId: (draftId) => set({ draftId }),
+  setDraftKey: (draftKey) => set({ draftKey }),
   addAttachment: (attachment) =>
     set((state) => ({ attachments: [...state.attachments, attachment] })),
   removeAttachment: (id) =>

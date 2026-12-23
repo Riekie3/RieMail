@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { getDb, buildDynamicUpdate, boolToInt } from "./connection";
 
 export interface FilterCriteria {
@@ -10,6 +11,8 @@ export interface FilterCriteria {
 
 export interface FilterActions {
   applyLabel?: string;
+  /** Label ID of the folder to move to. */
+  moveTo?: string;
   archive?: boolean;
   star?: boolean;
   markRead?: boolean;

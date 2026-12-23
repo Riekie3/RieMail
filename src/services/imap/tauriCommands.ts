@@ -334,17 +334,6 @@ export async function imapSearchFolder(
   return invoke<ImapFolderSearchResult>('imap_search_folder', { config, folder, sinceDate: sinceDate ?? null });
 }
 
-/**
- * Raw IMAP diagnostic: bypasses async-imap to show raw server responses.
- */
-export async function imapRawFetchDiagnostic(
-  config: ImapConfig,
-  folder: string,
-  uidRange: string,
-): Promise<string> {
-  return invoke<string>('imap_raw_fetch_diagnostic', { config, folder, uidRange });
-}
-
 // ---------- SMTP commands ----------
 
 /**

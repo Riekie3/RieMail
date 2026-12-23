@@ -9,11 +9,11 @@ import { useContextMenuStore } from "@/stores/contextMenuStore";
 import { navigateToLabel, navigateToThread, navigateBack, getActiveLabel, getSelectedThreadId } from "@/router/navigate";
 import { archiveThread, trashThread, permanentDeleteThread, starThread, spamThread } from "@/services/emailActions";
 import { deleteThread as deleteThreadFromDb, pinThread as pinThreadDb, unpinThread as unpinThreadDb, muteThread as muteThreadDb, unmuteThread as unmuteThreadDb } from "@/services/db/threads";
-import { deleteDraftsForThread } from "@/services/gmail/draftDeletion";
-import { getGmailClient } from "@/services/gmail/tokenManager";
+import { deleteThreadDrafts } from "@/services/gmail/draftDeletion";
 import { getMessagesForThread } from "@/services/db/messages";
 import { parseUnsubscribeUrl } from "@/components/email/MessageItem";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { isPublicWebUrl } from "@/utils/publicUrl";
 import { triggerSync } from "@/services/gmail/syncManager";
 
 /**
@@ -324,8 +324,7 @@ async function executeAction(actionId: string): Promise<void> {
             await deleteThreadFromDb(activeAccountId, id);
           } else if (isDraftsView) {
             try {
-              const client = await getGmailClient(activeAccountId);
-              await deleteDraftsForThread(client, activeAccountId, id);
+              await deleteThreadDrafts(activeAccountId, id);
               useThreadStore.getState().removeThread(id);
             } catch (err) {
               console.error("Draft delete failed:", err);
@@ -340,8 +339,7 @@ async function executeAction(actionId: string): Promise<void> {
           await deleteThreadFromDb(activeAccountId, selectedId);
         } else if (isDraftsView) {
           try {
-            const client = await getGmailClient(activeAccountId);
-            await deleteDraftsForThread(client, activeAccountId, selectedId);
+            await deleteThreadDrafts(activeAccountId, selectedId);
             useThreadStore.getState().removeThread(selectedId);
           } catch (err) {
             console.error("Draft delete failed:", err);
@@ -409,7 +407,8 @@ async function executeAction(actionId: string): Promise<void> {
           const unsubMsg = msgs.find((m) => m.list_unsubscribe);
           if (unsubMsg) {
             const url = parseUnsubscribeUrl(unsubMsg.list_unsubscribe!);
-            if (url) {
+            // The sender chose this address: nothing on the local network is opened
+            if (url && (url.startsWith("mailto:") || isPublicWebUrl(url))) {
               await openUrl(url);
               await archiveThread(activeAccountId, selectedId, []);
             }

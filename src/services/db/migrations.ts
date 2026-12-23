@@ -1,6 +1,42 @@
 // Modified for RieMail by Rie Sources. See NOTICE.
 import { getDb } from "./connection";
 
+/** The tables a data file holds (data_file.rs), with their primary keys. */
+export const DATA_FILE_TABLES: Record<string, string[]> = {
+  labels: ["account_id", "id"],
+  threads: ["account_id", "id"],
+  messages: ["account_id", "id"],
+  attachments: ["id"],
+  thread_labels: ["account_id", "thread_id", "label_id"],
+  thread_categories: ["account_id", "thread_id"],
+  folder_sync_state: ["account_id", "folder_path"],
+  pop3_uidls: ["account_id", "uidl"],
+  filter_rules: ["id"],
+  signatures: ["id"],
+  templates: ["id"],
+  smart_folders: ["id"],
+  quick_steps: ["id"],
+  tasks: ["id"],
+};
+
+/** Note each change to an account with a data file, for it to be saved there. */
+function dataFileTriggers(): string {
+  return Object.entries(DATA_FILE_TABLES)
+    .flatMap(([table, keys]) =>
+      (["INSERT", "UPDATE", "DELETE"] as const).map((event) => {
+        const row = event === "DELETE" ? "OLD" : "NEW";
+        return `
+          CREATE TRIGGER IF NOT EXISTS data_file_${table}_${event.toLowerCase()} AFTER ${event} ON ${table}
+          BEGIN
+            INSERT INTO data_file_changes (account_id, table_name, row_key)
+            SELECT ${row}.account_id, '${table}', json_array(${keys.map((k) => `${row}.${k}`).join(", ")})
+            WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ${row}.account_id AND data_file_id IS NOT NULL);
+          END;`;
+      }),
+    )
+    .join("\n");
+}
+
 const MIGRATIONS = [
   {
     version: 1,
@@ -785,6 +821,40 @@ const MIGRATIONS = [
       ALTER TABLE scheduled_emails ADD COLUMN references_header TEXT;
     `,
   },
+  {
+    version: 25,
+    description: "Separate SMTP password",
+    sql: `ALTER TABLE accounts ADD COLUMN smtp_password TEXT;`,
+  },
+  {
+    version: 26,
+    description: "Data files and POP accounts",
+    sql: `
+      CREATE TABLE IF NOT EXISTS data_files (
+        id TEXT PRIMARY KEY,
+        path TEXT NOT NULL UNIQUE,
+        last_error TEXT
+      );
+      ALTER TABLE accounts ADD COLUMN data_file_id TEXT;
+      -- NULL keeps mail on a POP server for ever, 0 removes it once downloaded
+      ALTER TABLE accounts ADD COLUMN pop_delete_after_days INTEGER;
+      CREATE TABLE IF NOT EXISTS pop3_uidls (
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        uidl TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        downloaded_at INTEGER NOT NULL,
+        deleted_from_server INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (account_id, uidl)
+      );
+      CREATE TABLE IF NOT EXISTS data_file_changes (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id TEXT NOT NULL,
+        table_name TEXT NOT NULL,
+        row_key TEXT NOT NULL
+      );
+      ${dataFileTriggers()}
+    `,
+  },
 ];
 
 /**
@@ -830,6 +900,34 @@ function splitStatements(sql: string): string[] {
   if (trimmed.length > 0) statements.push(trimmed);
 
   return statements;
+}
+
+/**
+ * A migration can be recorded as applied without one of its columns, after an
+ * interrupted upgrade by an earlier version. Sync then fails on every run, so
+ * check each added column and add the ones that are missing.
+ */
+async function addMissingColumns(db: Awaited<ReturnType<typeof getDb>>): Promise<void> {
+  const tables = new Map<string, Set<string>>();
+  for (const migration of MIGRATIONS) {
+    for (const [statement, table, column] of migration.sql.matchAll(
+      /ALTER TABLE (\w+) ADD COLUMN (\w+)[^;]*/g,
+    )) {
+      let columns = tables.get(table!);
+      if (!columns) {
+        const rows = await db.select<{ name: string }[]>(
+          `SELECT name FROM pragma_table_info('${table}')`,
+        );
+        columns = new Set(rows.map((r) => r.name));
+        tables.set(table!, columns);
+      }
+      // No columns at all means no such table, which this cannot repair
+      if (columns.size === 0 || columns.has(column!)) continue;
+      console.warn(`Adding missing column ${table}.${column}`);
+      await db.execute(statement);
+      columns.add(column!);
+    }
+  }
 }
 
 export async function runMigrations(): Promise<void> {
@@ -902,6 +1000,8 @@ export async function runMigrations(): Promise<void> {
       throw err;
     }
   }
+
+  await addMissingColumns(db);
 
   console.log("All migrations applied.");
 

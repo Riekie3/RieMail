@@ -1,10 +1,15 @@
 // Modified for RieMail by Rie Sources. See NOTICE.
 import { useUIStore } from "@/stores/uiStore";
+import { useAccountStore } from "@/stores/accountStore";
+import { LOCAL_FOLDER_PREFIX } from "@/services/pop3/popStore";
 import { useThreadStore } from "@/stores/threadStore";
 import { getEmailProvider } from "@/services/email/providerFactory";
-import { enqueuePendingOperation } from "@/services/db/pendingOperations";
+import { enqueuePendingOperation, deletePendingDraftCreate } from "@/services/db/pendingOperations";
+import { useComposerStore } from "@/stores/composerStore";
 import { classifyError } from "@/utils/networkErrors";
 import { getDb } from "@/services/db/connection";
+import { getMessageRefsForThread, type MessageRef } from "@/services/db/messages";
+import { findSpecialFolder } from "@/services/imap/messageHelper";
 import { navigateToThread, getSelectedThreadId } from "@/router/navigate";
 
 // ---------------------------------------------------------------------------
@@ -47,11 +52,14 @@ export type EmailAction =
       threadId?: string;
       /** The saved draft of this message, deleted once it has been sent. */
       draftId?: string;
+      draftKey?: string;
     }
   | {
       type: "createDraft";
       rawBase64Url: string;
       threadId?: string;
+      /** Names the message while its draft has no ID yet. */
+      draftKey?: string;
     }
   | {
       type: "updateDraft";
@@ -143,17 +151,43 @@ function revertOptimisticUpdate(action: EmailAction): void {
 // Local DB updates (so offline reads reflect changes)
 // ---------------------------------------------------------------------------
 
+/** A POP account's folders exist only on this PC. */
+function isLocalAccount(accountId: string): boolean {
+  return useAccountStore.getState().accounts.some((a) => a.id === accountId && a.provider === "pop3");
+}
+
+/** The local folder an action files a conversation in, "" for none. */
+function localFolder(action: EmailAction): string | undefined {
+  if (action.type === "archive") return "";
+  if (action.type === "trash") return `${LOCAL_FOLDER_PREFIX}TRASH`;
+  if (action.type === "spam") return `${LOCAL_FOLDER_PREFIX}${action.isSpam ? "SPAM" : "INBOX"}`;
+  return undefined;
+}
+
 async function applyLocalDbUpdate(
   accountId: string,
   action: EmailAction,
 ): Promise<void> {
   const db = await getDb();
+  if (isLocalAccount(accountId) && "threadId" in action && action.threadId) {
+    const folderPath = localFolder(action);
+    if (folderPath !== undefined) {
+      action = { type: "moveToFolder", threadId: action.threadId, messageIds: [], folderPath };
+    }
+  }
   switch (action.type) {
     case "markRead":
       await db.execute(
         "UPDATE threads SET is_read = $1 WHERE account_id = $2 AND id = $3",
         [action.read ? 1 : 0, accountId, action.threadId],
       );
+      // No server copy will correct the messages later
+      if (isLocalAccount(accountId)) {
+        await db.execute(
+          "UPDATE messages SET is_read = $1 WHERE account_id = $2 AND thread_id = $3",
+          [action.read ? 1 : 0, accountId, action.threadId],
+        );
+      }
       break;
     case "star":
       await db.execute(
@@ -215,6 +249,20 @@ async function applyLocalDbUpdate(
         );
       }
       break;
+    case "moveToFolder":
+      // A conversation is in one folder: leave the others, except for sent mail and drafts
+      await db.execute(
+        `DELETE FROM thread_labels WHERE account_id = $1 AND thread_id = $2 AND label_id IN (
+           SELECT id FROM labels WHERE account_id = $1 AND imap_folder_path IS NOT NULL
+             AND id NOT IN ('SENT', 'DRAFT'))`,
+        [accountId, action.threadId],
+      );
+      await db.execute(
+        `INSERT OR IGNORE INTO thread_labels (account_id, thread_id, label_id)
+         SELECT $1, $2, id FROM labels WHERE account_id = $1 AND imap_folder_path = $3`,
+        [accountId, action.threadId, action.folderPath],
+      );
+      break;
     case "addLabel":
       await db.execute(
         "INSERT OR IGNORE INTO thread_labels (account_id, thread_id, label_id) VALUES ($1, $2, $3)",
@@ -236,7 +284,21 @@ async function applyLocalDbUpdate(
 // Core execution
 // ---------------------------------------------------------------------------
 
+/** Drafts created from the queue, by the key of the message they hold. */
+const createdDrafts = new Map<string, string>();
+
+/** Drop a draft that is still waiting to be created. Never throws. */
+export async function forgetQueuedDraft(accountId: string, draftKey: string): Promise<void> {
+  try {
+    await deletePendingDraftCreate(accountId, draftKey);
+  } catch (err) {
+    console.warn("Could not remove a queued draft:", err);
+  }
+}
+
 function getResourceId(action: EmailAction): string {
+  // Lets the next save of the same message replace this one
+  if (action.type === "createDraft" && action.draftKey) return action.draftKey;
   if ("threadId" in action && action.threadId) return action.threadId;
   if ("draftId" in action && action.draftId) return action.draftId;
   return crypto.randomUUID();
@@ -291,7 +353,9 @@ async function executeViaProvider(
     case "sendMessage": {
       const sent = await provider.sendMessage(action.rawBase64Url, action.threadId);
       // Only now: a send that is refused, even after waiting in the queue, keeps its draft
-      if (action.draftId) await discardSentDraft(accountId, action.draftId);
+      const draftId = action.draftId ?? (action.draftKey ? createdDrafts.get(action.draftKey) : undefined);
+      if (draftId) await discardSentDraft(accountId, draftId);
+      else if (action.draftKey) await forgetQueuedDraft(accountId, action.draftKey);
       return sent;
     }
     case "createDraft":
@@ -316,10 +380,59 @@ async function discardSentDraft(accountId: string, draftId: string): Promise<voi
   }
 }
 
+/**
+ * Which messages of a conversation an action is for, when the caller named none.
+ * Mail servers act on messages, and the screens only know conversations.
+ */
+async function threadMessageIds(
+  accountId: string,
+  action: Extract<EmailAction, { messageIds: string[] }>,
+): Promise<string[]> {
+  const rows: MessageRef[] = await getMessageRefsForThread(accountId, action.threadId);
+  const special = async (use: string, name: string) =>
+    (await findSpecialFolder(accountId, use)) ?? name;
+  // A row with no folder is not filed on a server that way, so it is never left out
+  const only = (folders: string[]) =>
+    rows.filter((r) => !r.imap_folder || folders.includes(r.imap_folder));
+  const exceptSent = async () => {
+    const sent = await special("\\Sent", "Sent");
+    const others = rows.filter((r) => r.imap_folder !== sent);
+    return others.length > 0 ? others : rows;
+  };
+
+  let chosen = rows;
+  switch (action.type) {
+    case "archive":
+      chosen = only(["INBOX"]);
+      break;
+    case "trash":
+    case "moveToFolder":
+      chosen = await exceptSent();
+      break;
+    case "spam":
+      chosen = only([action.isSpam ? "INBOX" : await special("\\Junk", "Junk")]);
+      break;
+    case "permanentDelete":
+      // Never destroy mail that is still filed somewhere else
+      chosen = only([await special("\\Trash", "Trash"), await special("\\Junk", "Junk")]);
+      break;
+  }
+  return chosen.map((r) => r.id);
+}
+
 export async function executeEmailAction(
   accountId: string,
   action: EmailAction,
 ): Promise<ActionResult> {
+  // Looked up first: deleting a conversation here removes its messages
+  if ("messageIds" in action && action.messageIds.length === 0) {
+    try {
+      action = { ...action, messageIds: await threadMessageIds(accountId, action) };
+    } catch (err) {
+      console.warn("Could not look up the messages of a conversation:", err);
+    }
+  }
+
   // 1. Optimistic UI update
   applyOptimisticUpdate(action);
 
@@ -330,8 +443,9 @@ export async function executeEmailAction(
     console.warn("Local DB update failed:", err);
   }
 
-  // 3. If offline, queue
-  if (!useUIStore.getState().isOnline) {
+  // 3. If offline, queue. What needs no server is done either way.
+  const needsServer = !(isLocalAccount(accountId) && action.type !== "sendMessage");
+  if (!useUIStore.getState().isOnline && needsServer) {
     await enqueuePendingOperation(
       accountId,
       action.type,
@@ -376,7 +490,16 @@ export async function executeQueuedAction(
   params: Record<string, unknown>,
 ): Promise<void> {
   const action = { type: operationType, ...params } as EmailAction;
-  await executeViaProvider(accountId, action);
+  const result = await executeViaProvider(accountId, action);
+
+  if (action.type === "createDraft" && action.draftKey) {
+    const draftId = (result as { draftId?: string } | undefined)?.draftId;
+    if (!draftId) return;
+    createdDrafts.set(action.draftKey, draftId);
+    // A message still being written must update this draft, not create another
+    const composer = useComposerStore.getState();
+    if (composer.draftKey === action.draftKey && !composer.draftId) composer.setDraftId(draftId);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -475,6 +598,25 @@ export function moveThread(
   });
 }
 
+/** Move a conversation to a folder, or on Gmail to a label, named by its label ID. */
+export async function moveThreadToLabel(
+  accountId: string,
+  threadId: string,
+  labelId: string,
+): Promise<ActionResult> {
+  const db = await getDb();
+  const rows = await db.select<{ imap_folder_path: string | null }[]>(
+    "SELECT imap_folder_path FROM labels WHERE account_id = $1 AND id = $2",
+    [accountId, labelId],
+  );
+  const path = rows[0]?.imap_folder_path;
+  if (path) return moveThread(accountId, threadId, [], path);
+
+  const added = await addThreadLabel(accountId, threadId, labelId);
+  if (!added.success || labelId === "INBOX") return added;
+  return removeThreadLabel(accountId, threadId, "INBOX");
+}
+
 export function addThreadLabel(
   accountId: string,
   threadId: string,
@@ -504,12 +646,14 @@ export async function sendEmail(
   rawBase64Url: string,
   threadId?: string,
   draftId?: string,
+  draftKey?: string,
 ): Promise<ActionResult> {
   const result = await executeEmailAction(accountId, {
     type: "sendMessage",
     rawBase64Url,
     threadId,
     draftId,
+    draftKey,
   });
 
   // Notify the UI to refresh (so sent message appears in Sent folder)
@@ -520,15 +664,19 @@ export async function sendEmail(
   return result;
 }
 
-export function createDraft(
+export async function createDraft(
   accountId: string,
   rawBase64Url: string,
   threadId?: string,
+  draftKey?: string,
 ): Promise<ActionResult> {
+  // An earlier save of this message that is still waiting is replaced by this one
+  if (draftKey) await forgetQueuedDraft(accountId, draftKey);
   return executeEmailAction(accountId, {
     type: "createDraft",
     rawBase64Url,
     threadId,
+    draftKey,
   });
 }
 

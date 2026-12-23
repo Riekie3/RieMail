@@ -1,25 +1,24 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { getSetting, getSecureSetting } from "@/services/db/settings";
 import { AiError } from "./errors";
 import type { AiProvider, AiProviderClient } from "./types";
-import { DEFAULT_MODELS, MODEL_SETTINGS } from "./types";
+import { MODEL_SETTINGS, resolveModel } from "./types";
 import { createClaudeProvider, clearClaudeProvider } from "./providers/claudeProvider";
 import { createOpenAIProvider, clearOpenAIProvider } from "./providers/openaiProvider";
 import { createGeminiProvider, clearGeminiProvider } from "./providers/geminiProvider";
 import { createOllamaProvider, clearOllamaProvider } from "./providers/ollamaProvider";
-import { createCopilotProvider, clearCopilotProvider } from "./providers/copilotProvider";
 
 const API_KEY_SETTINGS: Record<Exclude<AiProvider, "ollama">, string> = {
   claude: "claude_api_key",
   openai: "openai_api_key",
   gemini: "gemini_api_key",
-  copilot: "copilot_api_key",
 };
 
 let cachedProvider: { name: AiProvider; key: string; client: AiProviderClient } | null = null;
 
 export async function getActiveProviderName(): Promise<AiProvider> {
   const setting = await getSetting("ai_provider");
-  if (setting === "openai" || setting === "gemini" || setting === "ollama" || setting === "copilot") return setting;
+  if (setting === "openai" || setting === "gemini" || setting === "ollama") return setting;
   return "claude";
 }
 
@@ -47,7 +46,7 @@ export async function getActiveProvider(): Promise<AiProviderClient> {
     throw new AiError("NOT_CONFIGURED", `${providerName} API key not configured`);
   }
 
-  const model = (await getSetting(MODEL_SETTINGS[providerName])) ?? DEFAULT_MODELS[providerName];
+  const model = resolveModel(providerName, await getSetting(MODEL_SETTINGS[providerName]));
   const cacheKey = `${apiKey}|${model}`;
 
   if (cachedProvider && cachedProvider.name === providerName && cachedProvider.key === cacheKey) {
@@ -64,9 +63,6 @@ export async function getActiveProvider(): Promise<AiProviderClient> {
       break;
     case "gemini":
       client = createGeminiProvider(apiKey, model);
-      break;
-    case "copilot":
-      client = createCopilotProvider(apiKey, model);
       break;
   }
 
@@ -99,5 +95,4 @@ export function clearProviderClients(): void {
   clearOpenAIProvider();
   clearGeminiProvider();
   clearOllamaProvider();
-  clearCopilotProvider();
 }

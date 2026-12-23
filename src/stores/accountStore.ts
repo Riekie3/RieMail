@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { create } from "zustand";
 import { setSetting } from "../services/db/settings";
 
@@ -37,7 +38,7 @@ export const useAccountStore = create<AccountState>((set) => ({
 
   addAccount: (account) =>
     set((state) => ({
-      accounts: [...state.accounts, account],
+      accounts: [...state.accounts.filter((a) => a.id !== account.id), account],
       activeAccountId: state.activeAccountId ?? account.id,
     })),
 

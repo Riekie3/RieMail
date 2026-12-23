@@ -19,7 +19,7 @@ import { FromSelector } from "./FromSelector";
 import { useComposerStore, type ComposerMessage } from "@/stores/composerStore";
 import { useAccountStore } from "@/stores/accountStore";
 import { useUIStore } from "@/stores/uiStore";
-import { archiveThread, deleteDraft as deleteDraftAction } from "@/services/emailActions";
+import { archiveThread, deleteDraft as deleteDraftAction, forgetQueuedDraft } from "@/services/emailActions";
 import { sendAfterUndoDelay } from "@/services/composer/deliverMessage";
 import { sendToNewWindow } from "@/services/composer/composerHandover";
 import { buildRawEmail } from "@/utils/emailBuilder";
@@ -29,7 +29,7 @@ import { insertScheduledEmail } from "@/services/db/scheduledEmails";
 import { getDefaultSignature } from "@/services/db/signatures";
 import { getAliasesForAccount, mapDbAlias, type SendAsAlias } from "@/services/db/sendAsAliases";
 import { resolveFromAddress } from "@/utils/resolveFromAddress";
-import { startAutoSave, stopAutoSave, settleAutoSave } from "@/services/composer/draftAutoSave";
+import { startAutoSave, stopAutoSave, settleAutoSave, finishAutoSave } from "@/services/composer/draftAutoSave";
 import { getReplyHeaders } from "@/services/composer/replyHeaders";
 import { getTemplatesForAccount, type DbTemplate } from "@/services/db/templates";
 import { readFileAsBase64 } from "@/utils/fileUtils";
@@ -261,6 +261,7 @@ export function Composer() {
       threadId: state.threadId,
       inReplyToMessageId: state.inReplyToMessageId,
       draftId: state.draftId,
+      draftKey: state.draftKey,
       fromEmail: state.fromEmail,
       attachments: state.attachments,
       signatureHtml: state.signatureHtml,
@@ -270,14 +271,18 @@ export function Composer() {
 
   const handleSend = useCallback(async () => {
     if (!activeAccountId || !activeAccount || sendingRef.current) return;
-    const state = useComposerStore.getState();
-    if (state.to.length === 0) return;
+    const { to, openCount } = useComposerStore.getState();
+    if (to.length === 0) return;
 
     // Guards the preparation only: a second click must not build a second send
     sendingRef.current = true;
-    stopAutoSave();
 
     try {
+      await finishAutoSave();
+      const state = useComposerStore.getState();
+      // Closed, or showing another message, while the draft was being saved
+      if (!state.isOpen || state.openCount !== openCount) return;
+
       const html = getFullHtml();
       const senderEmail = state.fromEmail ?? activeAccount.email;
       const replyHeaders = await getReplyHeaders(activeAccountId, state.inReplyToMessageId);
@@ -324,8 +329,9 @@ export function Composer() {
 
   const handleSchedule = useCallback(async (scheduledAt: number) => {
     if (!activeAccountId || !activeAccount) return;
+    if (useComposerStore.getState().to.length === 0) return;
+    await finishAutoSave();
     const state = useComposerStore.getState();
-    if (state.to.length === 0) return;
 
     const html = getFullHtml();
 
@@ -375,8 +381,8 @@ export function Composer() {
       }
     }
 
-    stopAutoSave();
     // Delete the draft if exists
+    if (state.draftKey) await forgetQueuedDraft(activeAccountId, state.draftKey);
     if (state.draftId) {
       try {
         await deleteDraftAction(activeAccountId, state.draftId);
@@ -388,9 +394,10 @@ export function Composer() {
   }, [activeAccountId, activeAccount, closeComposer, getFullHtml]);
 
   const handleDiscard = useCallback(async () => {
-    stopAutoSave();
+    await finishAutoSave();
     // Delete the draft if it was saved
-    const currentDraftId = useComposerStore.getState().draftId;
+    const { draftId: currentDraftId, draftKey } = useComposerStore.getState();
+    if (draftKey && activeAccountId) await forgetQueuedDraft(activeAccountId, draftKey);
     if (currentDraftId && activeAccountId) {
       try {
         await deleteDraftAction(activeAccountId, currentDraftId);

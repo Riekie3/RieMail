@@ -1,5 +1,6 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import Anthropic from "@anthropic-ai/sdk";
-import type { AiProviderClient, AiCompletionRequest } from "../types";
+import { REASONING_HEADROOM_TOKENS, type AiProviderClient, type AiCompletionRequest } from "../types";
 import { createProviderFactory } from "../providerFactory";
 
 const factory = createProviderFactory(
@@ -13,7 +14,9 @@ export function createClaudeProvider(apiKey: string, model: string): AiProviderC
     async complete(req: AiCompletionRequest): Promise<string> {
       const response = await client.messages.create({
         model,
-        max_tokens: req.maxTokens ?? 1024,
+        max_tokens: (req.maxTokens ?? 1024) + REASONING_HEADROOM_TOKENS,
+        // Summaries and replies need little reasoning, and it delays the answer
+        output_config: { effort: "low" },
         system: req.systemPrompt,
         messages: [{ role: "user", content: req.userContent }],
       });

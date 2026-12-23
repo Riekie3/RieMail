@@ -1,5 +1,5 @@
 // Modified for RieMail by Rie Sources. See NOTICE.
-import type { EmailProvider, EmailFolder, SyncResult } from "./types";
+import type { EmailProvider, EmailFolder, SyncResult, AccountProvider } from "./types";
 import type { ParsedMessage } from "../gmail/messageParser";
 import { buildImapConfig, buildSmtpConfig } from "../imap/imapConfigBuilder";
 import { imapInitialSync, imapDeltaSync, imapMessageToParsedMessage } from "../imap/imapSync";
@@ -163,7 +163,7 @@ function inDraftOrder<T>(draftId: string, operation: () => Promise<T>): Promise<
  */
 export class ImapSmtpProvider implements EmailProvider {
   readonly accountId: string;
-  readonly type = "imap" as const;
+  readonly type: AccountProvider = "imap";
 
   private _imapConfig: ImapConfig | null = null;
   private _smtpConfig: SmtpConfig | null = null;
@@ -193,7 +193,7 @@ export class ImapSmtpProvider implements EmailProvider {
     return this._imapConfig;
   }
 
-  private async getSmtpConfig(): Promise<SmtpConfig> {
+  protected async getSmtpConfig(): Promise<SmtpConfig> {
     const account = await this.getAccount();
     if (account.auth_method === "oauth2") {
       const token = await ensureFreshToken(account);

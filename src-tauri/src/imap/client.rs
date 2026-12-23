@@ -131,7 +131,7 @@ impl std::fmt::Debug for ImapStream {
 
 /// Build a TLS connector, optionally accepting invalid certificates
 /// (for local mail bridges like ProtonMail Bridge with self-signed certs).
-fn build_tls_connector(accept_invalid_certs: bool) -> Result<native_tls::TlsConnector, String> {
+pub(crate) fn build_tls_connector(accept_invalid_certs: bool) -> Result<native_tls::TlsConnector, String> {
     let mut builder = native_tls::TlsConnector::builder();
     if accept_invalid_certs {
         builder.danger_accept_invalid_certs(true);
@@ -689,42 +689,54 @@ pub async fn fetch_attachment(
         .body()
         .ok_or_else(|| format!("No body for UID {uid}"))?;
 
-    // Parse the full message — mail-parser decodes content-transfer-encoding
-    let parser = MessageParser::default();
-    let message = parser
-        .parse(raw)
-        .ok_or_else(|| format!("Failed to parse message UID {uid}"))?;
+    let data = extract_part(raw, part_id).map_err(|e| format!("{e} (message UID {uid})"))?;
 
-    // Build section map and find the part index for the requested section path
+    Ok(base64::engine::general_purpose::STANDARD.encode(&data))
+}
+
+/// The decoded bytes of one MIME part of a complete message.
+pub(crate) fn extract_part(raw: &[u8], part_id: &str) -> Result<Vec<u8>, String> {
+    // mail-parser decodes content-transfer-encoding
+    let message = MessageParser::default()
+        .parse(raw)
+        .ok_or("Failed to parse the message")?;
+
     let section_map = build_imap_section_map(&message);
-    let target_part_idx = section_map
+    let part = section_map
         .iter()
         .find(|(_, section)| section.as_str() == part_id)
-        .map(|(&idx, _)| idx)
-        .ok_or_else(|| format!("Section {part_id} not found in message UID {uid}"))?;
+        .and_then(|(&idx, _)| message.parts.get(idx))
+        .ok_or_else(|| format!("Section {part_id} not found"))?;
 
-    let part = message
-        .parts
-        .get(target_part_idx)
-        .ok_or_else(|| format!("Part index {target_part_idx} out of range for UID {uid}"))?;
-
-    // Extract the decoded binary content from the part
-    let data = match &part.body {
+    match &part.body {
         mail_parser::PartType::Binary(data) | mail_parser::PartType::InlineBinary(data) => {
-            data.as_ref().to_vec()
+            Ok(data.as_ref().to_vec())
         }
         // The parser converts text to UTF-8, and does not keep an attached
         // message on its own, so take these from the message as received
         mail_parser::PartType::Text(_)
         | mail_parser::PartType::Html(_)
-        | mail_parser::PartType::Message(_) => transfer_decoded(raw, part)
-            .ok_or_else(|| format!("Failed to decode part {part_id} of message UID {uid}"))?,
-        mail_parser::PartType::Multipart(_) => {
-            return Err(format!("Part {part_id} is a multipart container, not a leaf part"));
+        | mail_parser::PartType::Message(_) => {
+            transfer_decoded(raw, part).ok_or_else(|| format!("Failed to decode part {part_id}"))
         }
-    };
+        mail_parser::PartType::Multipart(_) => {
+            Err(format!("Part {part_id} is a multipart container, not a leaf part"))
+        }
+    }
+}
 
-    Ok(base64::engine::general_purpose::STANDARD.encode(&data))
+/// A complete message that did not come from IMAP. Without a date it gets today's.
+pub(crate) fn parse_received(raw: &[u8]) -> Result<ImapMessage, String> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    parse_received_dated(raw, now)
+}
+
+/// Like `parse_received`, with the date to use when the message has none.
+pub(crate) fn parse_received_dated(raw: &[u8], fallback_date: i64) -> Result<ImapMessage, String> {
+    let size = u32::try_from(raw.len()).unwrap_or(u32::MAX);
+    parse_message(&MessageParser::default(), raw, 0, "", size, false, false, false, Some(fallback_date))
 }
 
 /// A part's content with only its Content-Transfer-Encoding undone.
@@ -1042,6 +1054,23 @@ pub async fn test_connection(config: &ImapConfig) -> Result<String, String> {
     ))
 }
 
+/// `value` as an IMAP quoted string, for the commands written by hand here.
+/// `what` names the value in the error, which must not repeat the value itself.
+fn quoted(value: &str, what: &str) -> Result<String, String> {
+    if value.contains(['\r', '\n', '\0']) {
+        return Err(format!("The {what} contains a line break, which IMAP cannot send"));
+    }
+    Ok(format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\"")))
+}
+
+fn login_command(tag: &str, username: &str, password: &str) -> Result<String, String> {
+    Ok(format!(
+        "{tag} LOGIN {} {}\r\n",
+        quoted(username, "user name")?,
+        quoted(password, "password")?
+    ))
+}
+
 /// Raw IMAP fetch: connect via raw TCP/TLS (bypassing async-imap),
 /// authenticate, SELECT folder, UID FETCH with full body, parse responses.
 ///
@@ -1076,12 +1105,12 @@ pub async fn raw_fetch_messages(
         let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, xoauth2.as_bytes());
         format!("a1 AUTHENTICATE XOAUTH2 {b64}\r\n")
     } else {
-        format!("a1 LOGIN \"{}\" \"{}\"\r\n", config.username, config.password)
+        login_command("a1", &config.username, &config.password)?
     };
     raw_send_and_wait(&mut reader, login_cmd.as_bytes(), "a1").await?;
 
     // SELECT
-    let select_cmd = format!("a2 SELECT \"{folder}\"\r\n");
+    let select_cmd = format!("a2 SELECT {}\r\n", quoted(folder, "folder name")?);
     let select_response = raw_send_and_wait(&mut reader, select_cmd.as_bytes(), "a2").await?;
 
     // Parse SELECT response for UIDVALIDITY, EXISTS, UNSEEN
@@ -1147,71 +1176,6 @@ pub async fn raw_fetch_messages(
     let _ = reader.get_mut().write_all(b"a4 LOGOUT\r\n").await;
 
     Ok(ImapFetchResult { messages, folder_status })
-}
-
-/// Raw IMAP diagnostic: connect via raw TCP/TLS (bypassing async-imap),
-/// authenticate, SELECT folder, FETCH, and return raw server response.
-/// This helps diagnose servers that async-imap can't parse.
-pub async fn raw_fetch_diagnostic(
-    config: &ImapConfig,
-    folder: &str,
-    uid_range: &str,
-) -> Result<String, String> {
-    // Connect and wrap in our ImapStream
-    let mut stream = if config.security == "starttls" {
-        raw_connect_starttls(config).await?
-    } else {
-        connect_stream(config).await?
-    };
-
-    let mut buf = vec![0u8; 16384];
-    let mut output = String::new();
-
-    // Read greeting (for non-STARTTLS)
-    if config.security != "starttls" {
-        let n = stream.read(&mut buf).await.map_err(|e| format!("greeting: {e}"))?;
-        output.push_str(&format!("S: {}", String::from_utf8_lossy(&buf[..n])));
-    }
-
-    // LOGIN
-    let login_cmd = format!("a1 LOGIN \"{}\" \"{}\"\r\n", config.username, config.password);
-    stream.write_all(login_cmd.as_bytes()).await.map_err(|e| format!("LOGIN: {e}"))?;
-    let n = stream.read(&mut buf).await.map_err(|e| format!("LOGIN read: {e}"))?;
-    output.push_str(&format!("S: {}", String::from_utf8_lossy(&buf[..n])));
-
-    // SELECT
-    let select_cmd = format!("a2 SELECT \"{folder}\"\r\n");
-    stream.write_all(select_cmd.as_bytes()).await.map_err(|e| format!("SELECT: {e}"))?;
-    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-    let n = stream.read(&mut buf).await.map_err(|e| format!("SELECT read: {e}"))?;
-    output.push_str(&format!("S: {}", String::from_utf8_lossy(&buf[..n])));
-
-    // UID FETCH — just get UID and FLAGS first (small response)
-    let fetch_cmd = format!("a3 UID FETCH {uid_range} (UID FLAGS)\r\n");
-    stream.write_all(fetch_cmd.as_bytes()).await.map_err(|e| format!("FETCH: {e}"))?;
-
-    let mut fetch_response = String::new();
-    loop {
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        match tokio::time::timeout(std::time::Duration::from_secs(5), stream.read(&mut buf)).await {
-            Ok(Ok(0)) => break,
-            Ok(Ok(n)) => {
-                fetch_response.push_str(&String::from_utf8_lossy(&buf[..n]));
-                if fetch_response.contains("a3 OK") || fetch_response.contains("a3 NO") || fetch_response.contains("a3 BAD") {
-                    break;
-                }
-            }
-            Ok(Err(e)) => { fetch_response.push_str(&format!("[read error: {e}]")); break; }
-            Err(_) => { fetch_response.push_str("[timeout]"); break; }
-        }
-    }
-    output.push_str(&format!("FETCH response:\n{fetch_response}"));
-
-    let _ = stream.write_all(b"a4 LOGOUT\r\n").await;
-
-    log::info!("RAW IMAP DIAGNOSTIC for {folder}:\n{output}");
-
-    Ok(output)
 }
 
 // ---------- Raw TCP helpers ----------
@@ -2183,5 +2147,21 @@ mod tests {
         let mut session = connect(&config).await.unwrap();
 
         assert!(find_by_message_id(&mut session, "Drafts", DRAFT_ID).await.is_err());
+    }
+
+    #[test]
+    fn escapes_quotes_and_backslashes_in_hand_written_commands() {
+        assert_eq!(
+            login_command("a1", "me@example.com", r#"pa"ss\word"#).unwrap(),
+            "a1 LOGIN \"me@example.com\" \"pa\\\"ss\\\\word\"\r\n"
+        );
+    }
+
+    #[test]
+    fn refuses_a_line_break_without_repeating_the_password() {
+        let error = login_command("a1", "me@example.com", "secret\r\na2 DELETE INBOX").unwrap_err();
+
+        assert!(error.contains("password"));
+        assert!(!error.contains("secret"));
     }
 }

@@ -98,27 +98,32 @@ function generateMessageId(from: string): string {
   return `<${timestamp}.${random}@${domain}>`;
 }
 
+/** Line breaks in a header value would start a header of the sender's choosing. */
+function oneLine(value: string): string {
+  return value.replace(/[\r\n]+/g, " ");
+}
+
 export function buildRawEmail(draft: EmailDraft): string {
   const messageId = generateMessageId(draft.from);
   const lines: string[] = [
-    `From: ${draft.from}`,
-    `To: ${draft.to.join(", ")}`,
+    `From: ${oneLine(draft.from)}`,
+    `To: ${oneLine(draft.to.join(", "))}`,
   ];
 
   if (draft.cc && draft.cc.length > 0) {
-    lines.push(`Cc: ${draft.cc.join(", ")}`);
+    lines.push(`Cc: ${oneLine(draft.cc.join(", "))}`);
   }
   if (draft.bcc && draft.bcc.length > 0) {
-    lines.push(`Bcc: ${draft.bcc.join(", ")}`);
+    lines.push(`Bcc: ${oneLine(draft.bcc.join(", "))}`);
   }
 
   lines.push(`Date: ${new Date().toUTCString()}`);
   lines.push(`Message-ID: ${messageId}`);
-  lines.push(`Subject: ${draft.subject}`);
+  lines.push(`Subject: ${oneLine(draft.subject)}`);
   lines.push(`MIME-Version: 1.0`);
 
   if (draft.inReplyTo) {
-    lines.push(`In-Reply-To: ${draft.inReplyTo}`);
+    lines.push(`In-Reply-To: ${oneLine(draft.inReplyTo)}`);
   }
   if (draft.references) {
     // One ID per line: a long conversation would otherwise exceed the line limit

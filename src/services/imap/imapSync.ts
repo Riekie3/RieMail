@@ -958,6 +958,7 @@ export async function imapDeltaSync(accountId: string, daysBack = 365): Promise<
   const threadGroups = buildThreads(allThreadable);
 
   // File them into the conversations already stored
+  const arrivals: ParsedMessage[] = [];
   const storedMessages = await storeDeltaMessages({
     accountId,
     config,
@@ -968,11 +969,12 @@ export async function imapDeltaSync(accountId: string, daysBack = 365): Promise<
     labelsByRfcId,
     folderLabels,
     renumberedFolders,
+    arrivals,
   });
   await removeDeleted();
 
   // Update sync state timestamp
   await updateAccountSyncState(accountId, `imap-synced-${Date.now()}`);
 
-  return { messages: storedMessages };
+  return { messages: storedMessages, arrivals };
 }

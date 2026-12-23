@@ -1,4 +1,5 @@
-export type AiProvider = "claude" | "openai" | "gemini" | "ollama" | "copilot";
+// Modified for RieMail by Rie Sources. See NOTICE.
+export type AiProvider = "claude" | "openai" | "gemini" | "ollama";
 
 export interface AiCompletionRequest {
   systemPrompt: string;
@@ -12,12 +13,17 @@ export interface AiProviderClient {
 }
 
 export const DEFAULT_MODELS: Record<AiProvider, string> = {
-  claude: "claude-haiku-4-5-20251001",
-  openai: "gpt-4o-mini",
-  gemini: "gemini-2.5-flash-preview-05-20",
+  claude: "claude-haiku-5-5",
+  openai: "gpt-6-luna",
+  gemini: "gemini-3.5-flash-lite",
   ollama: "llama3.2",
-  copilot: "openai/gpt-4o-mini",
 };
+
+/**
+ * Room for the model's reasoning, which counts against the output limit on
+ * current models. A limit, not a target: unused tokens cost nothing.
+ */
+export const REASONING_HEADROOM_TOKENS = 4096;
 
 export interface ModelOption {
   id: string;
@@ -26,33 +32,32 @@ export interface ModelOption {
 
 export const PROVIDER_MODELS: Record<Exclude<AiProvider, "ollama">, ModelOption[]> = {
   claude: [
-    { id: "claude-haiku-4-5-20251001", label: "Claude Haiku 4.5" },
-    { id: "claude-sonnet-4-20250514", label: "Claude Sonnet 4" },
-    { id: "claude-opus-4-20250514", label: "Claude Opus 4" },
+    { id: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
+    { id: "claude-sonnet-5-6", label: "Claude Sonnet 5.6" },
+    { id: "claude-opus-5-6", label: "Claude Opus 5.6" },
   ],
   openai: [
-    { id: "gpt-4o-mini", label: "GPT-4o Mini" },
-    { id: "gpt-4o", label: "GPT-4o" },
-    { id: "gpt-4.1-nano", label: "GPT-4.1 Nano" },
-    { id: "gpt-4.1-mini", label: "GPT-4.1 Mini" },
-    { id: "gpt-4.1", label: "GPT-4.1" },
+    { id: "gpt-6-luna", label: "GPT-6 Luna" },
+    { id: "gpt-6.1-terra", label: "GPT-6.1 Terra" },
+    { id: "gpt-6.2-sol", label: "GPT-6.2 Sol" },
   ],
   gemini: [
-    { id: "gemini-2.5-flash-preview-05-20", label: "Gemini 2.5 Flash" },
-    { id: "gemini-2.5-pro-preview-05-06", label: "Gemini 2.5 Pro" },
-  ],
-  copilot: [
-    { id: "openai/gpt-4o-mini", label: "GPT-4o Mini (Low)" },
-    { id: "openai/gpt-4.1-nano", label: "GPT-4.1 Nano (Low)" },
-    { id: "openai/gpt-4.1-mini", label: "GPT-4.1 Mini (High)" },
-    { id: "openai/gpt-4o", label: "GPT-4o (High)" },
-    { id: "openai/gpt-4.1", label: "GPT-4.1 (High)" },
+    { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite" },
+    { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash" },
+    { id: "gemini-3.1-pro-preview", label: "Gemini 3.1 Pro (preview)" },
   ],
 };
+
+/** The model to use for a stored choice: an earlier list's model falls back to the default. */
+export function resolveModel(
+  provider: Exclude<AiProvider, "ollama">,
+  stored: string | null,
+): string {
+  return PROVIDER_MODELS[provider].some((m) => m.id === stored) ? stored! : DEFAULT_MODELS[provider];
+}
 
 export const MODEL_SETTINGS: Record<Exclude<AiProvider, "ollama">, string> = {
   claude: "claude_model",
   openai: "openai_model",
   gemini: "gemini_model",
-  copilot: "copilot_model",
 };

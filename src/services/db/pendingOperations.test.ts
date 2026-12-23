@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
 vi.mock("@/services/db/connection", async (importOriginal) => {
@@ -150,6 +151,15 @@ describe("pendingOperations DB service", () => {
   });
 
   describe("compactQueue", () => {
+    it("passes the account as a query parameter", async () => {
+      mockDb.select.mockResolvedValueOnce([]);
+      await compactQueue("a1' OR '1'='1");
+      expect(mockDb.select).toHaveBeenLastCalledWith(
+        expect.stringContaining("account_id = $1"),
+        ["a1' OR '1'='1"],
+      );
+    });
+
     it("removes cancelling star toggle pairs", async () => {
       mockDb.select.mockResolvedValueOnce([
         { id: "op-1", account_id: "a1", resource_id: "t1", operation_type: "star", params: '{"starred":true}', status: "pending", created_at: 1 },

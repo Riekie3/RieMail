@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { getDb } from "./connection";
 
 export interface PendingOperation {
@@ -28,6 +29,16 @@ export async function enqueuePendingOperation(
     [id, accountId, operationType, resourceId, JSON.stringify(params)],
   );
   return id;
+}
+
+/** Remove the queued creation of a draft: it is replaced, or no longer wanted. */
+export async function deletePendingDraftCreate(accountId: string, draftKey: string): Promise<void> {
+  const db = await getDb();
+  await db.execute(
+    `DELETE FROM pending_operations
+     WHERE account_id = $1 AND resource_id = $2 AND operation_type = 'createDraft' AND status = 'pending'`,
+    [accountId, draftKey],
+  );
 }
 
 export async function getPendingOperations(
@@ -148,9 +159,10 @@ export async function compactQueue(accountId?: string): Promise<number> {
   const db = await getDb();
 
   // Get all pending ops grouped by resource
-  const filter = accountId ? `AND account_id = '${accountId}'` : "";
+  const filter = accountId ? "AND account_id = $1" : "";
   const ops = await db.select<PendingOperation[]>(
     `SELECT * FROM pending_operations WHERE status = 'pending' ${filter} ORDER BY created_at ASC`,
+    accountId ? [accountId] : [],
   );
 
   // Group by resource_id
@@ -204,15 +216,10 @@ export async function compactQueue(accountId?: string): Promise<number> {
       }
     }
 
-    // Collapse sequential moves: keep only the latest moveToFolder
-    const moveOps = resourceOps.filter(
-      (o) => o.operation_type === "moveToFolder",
-    );
-    if (moveOps.length > 1) {
-      // Delete all but the last
-      for (let i = 0; i < moveOps.length - 1; i++) {
-        toDelete.push(moveOps[i]!.id);
-      }
+    // Collapse sequential moves and draft updates: only the latest one matters
+    for (const type of ["moveToFolder", "updateDraft"]) {
+      const ops = resourceOps.filter((o) => o.operation_type === type);
+      toDelete.push(...ops.slice(0, -1).map((o) => o.id));
     }
   }
 

@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, act, within } from "@testing-library/react";
 import { createFakeMessageDb, headerValue } from "@/test/fakeMessageDb";
@@ -31,6 +32,7 @@ vi.mock("@/services/emailActions", () => ({
   updateDraft: mocks.updateDraft,
   archiveThread: mocks.archiveThread,
   deleteDraft: mocks.deleteDraft,
+  forgetQueuedDraft: vi.fn(),
 }));
 vi.mock("@/services/db/scheduledEmails", () => ({
   insertScheduledEmail: mocks.insertScheduledEmail,
@@ -58,6 +60,7 @@ vi.mock("@/services/composer/draftAutoSave", () => ({
   startAutoSave: vi.fn(),
   stopAutoSave: vi.fn(),
   settleAutoSave: vi.fn().mockResolvedValue(undefined),
+  finishAutoSave: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@tauri-apps/api/event", () => import("@/test/fakeTauriEvents"));
 vi.mock("@tauri-apps/api/webviewWindow", () => ({

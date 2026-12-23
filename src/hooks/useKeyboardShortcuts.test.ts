@@ -63,7 +63,7 @@ vi.mock("@/services/db/threads", () => ({
   muteThread: vi.fn(),
   unmuteThread: vi.fn(),
 }));
-vi.mock("@/services/gmail/draftDeletion", () => ({ deleteDraftsForThread: vi.fn() }));
+vi.mock("@/services/gmail/draftDeletion", () => ({ deleteThreadDrafts: vi.fn() }));
 vi.mock("@/services/gmail/tokenManager", () => ({ getGmailClient: vi.fn() }));
 vi.mock("@/services/db/messages", () => ({ getMessagesForThread: vi.fn() }));
 vi.mock("@/components/email/MessageItem", () => ({ parseUnsubscribeUrl: vi.fn() }));

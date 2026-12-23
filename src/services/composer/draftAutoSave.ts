@@ -8,6 +8,8 @@ import { useAccountStore } from "@/stores/accountStore";
 interface AutoSaveSession {
   accountId: string;
   unsubscribe: () => void;
+  /** The message is being sent or discarded: start no more saves. */
+  finishing?: boolean;
 }
 
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -19,7 +21,7 @@ const DEBOUNCE_MS = 3000;
 
 async function saveDraft(savingFor: AutoSaveSession): Promise<void> {
   // The message may have been sent, discarded or closed since this save was queued
-  if (session !== savingFor) return;
+  if (session !== savingFor || savingFor.finishing) return;
 
   const state = useComposerStore.getState();
   // The session holds the accountId, to avoid mismatch if user switches accounts during debounce
@@ -40,7 +42,7 @@ async function saveDraft(savingFor: AutoSaveSession): Promise<void> {
   try {
     const replyHeaders = await getReplyHeaders(accountId, state.inReplyToMessageId);
     // The message may have been sent or discarded while the headers were read
-    if (session !== savingFor) return;
+    if (session !== savingFor || savingFor.finishing) return;
 
     const raw = buildRawEmail({
       from: state.fromEmail ?? account.email,
@@ -60,9 +62,15 @@ async function saveDraft(savingFor: AutoSaveSession): Promise<void> {
         : undefined,
     });
 
+    let { draftKey } = useComposerStore.getState();
+    if (!state.draftId && !draftKey) {
+      draftKey = crypto.randomUUID();
+      state.setDraftKey(draftKey);
+    }
+
     const result = state.draftId
       ? await updateDraftAction(accountId, state.draftId, raw, state.threadId ?? undefined)
-      : await createDraftAction(accountId, raw, state.threadId ?? undefined);
+      : await createDraftAction(accountId, raw, state.threadId ?? undefined, draftKey ?? undefined);
 
     // By now the composer may be closed, or hold another message
     if (session !== savingFor) return;
@@ -129,6 +137,22 @@ export async function settleAutoSave(): Promise<void> {
     current = saving;
     await current;
   } while (current !== saving);
+}
+
+/**
+ * Stop auto-saving before a message is sent or discarded. A save already under way
+ * completes first and records its draft ID, so that the draft can be deleted.
+ */
+export async function finishAutoSave(): Promise<void> {
+  const finishing = session;
+  if (!finishing) return;
+  finishing.finishing = true;
+  if (debounceTimer) {
+    clearTimeout(debounceTimer);
+    debounceTimer = null;
+  }
+  await settleAutoSave();
+  if (session === finishing) stopAutoSave();
 }
 
 /**

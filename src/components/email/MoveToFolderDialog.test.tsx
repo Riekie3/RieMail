@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { MoveToFolderDialog } from "./MoveToFolderDialog";
@@ -39,9 +40,7 @@ vi.mock("@/services/emailActions", () => ({
   archiveThread: vi.fn(() => Promise.resolve({ success: true })),
   trashThread: vi.fn(() => Promise.resolve({ success: true })),
   spamThread: vi.fn(() => Promise.resolve({ success: true })),
-  addThreadLabel: vi.fn(() => Promise.resolve({ success: true })),
-  removeThreadLabel: vi.fn(() => Promise.resolve({ success: true })),
-  moveThread: vi.fn(() => Promise.resolve({ success: true })),
+  moveThreadToLabel: vi.fn(() => Promise.resolve({ success: true })),
 }));
 
 // CSSTransition mock: render children immediately when `in` is true
@@ -56,7 +55,7 @@ vi.mock("react-transition-group", () => ({
   },
 }));
 
-import { archiveThread, trashThread, spamThread, addThreadLabel, removeThreadLabel } from "@/services/emailActions";
+import { archiveThread, trashThread, spamThread, moveThreadToLabel } from "@/services/emailActions";
 
 const defaultProps = {
   isOpen: true,
@@ -134,26 +133,13 @@ describe("MoveToFolderDialog", () => {
     expect(spamThread).toHaveBeenCalledWith("acc-1", "thread-1", [], true);
   });
 
-  it("calls addThreadLabel + removeThreadLabel for Gmail label selection", async () => {
+  it.each([["Work", "label-1"], ["Inbox", "INBOX"]])("moves to %s by its label", (name, id) => {
     render(<MoveToFolderDialog {...defaultProps} />);
 
-    fireEvent.click(screen.getByText("Work"));
+    fireEvent.click(screen.getByText(name));
 
     expect(defaultProps.onClose).toHaveBeenCalled();
-    expect(addThreadLabel).toHaveBeenCalledWith("acc-1", "thread-1", "label-1");
-    // removeThreadLabel is called after addThreadLabel resolves — wait for microtasks
-    await vi.waitFor(() => {
-      expect(removeThreadLabel).toHaveBeenCalledWith("acc-1", "thread-1", "INBOX");
-    });
-  });
-
-  it("calls addThreadLabel for Inbox (un-archive) on Gmail", async () => {
-    render(<MoveToFolderDialog {...defaultProps} />);
-
-    fireEvent.click(screen.getByText("Inbox"));
-
-    expect(defaultProps.onClose).toHaveBeenCalled();
-    expect(addThreadLabel).toHaveBeenCalledWith("acc-1", "thread-1", "INBOX");
+    expect(moveThreadToLabel).toHaveBeenCalledWith("acc-1", "thread-1", id);
   });
 
   it("closes on Escape key", () => {

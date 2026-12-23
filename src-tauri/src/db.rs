@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 //! The app database.
 //!
 //! The frontend sends `BEGIN`, the writes and `COMMIT` as separate calls to
@@ -39,16 +40,20 @@ async fn open_pool(path: &Path) -> Result<SqlitePool, sqlx::Error> {
         .await
 }
 
+pub fn path<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<std::path::PathBuf> {
+    Ok(app.path().app_config_dir()?.join(DB_FILE))
+}
+
 /// Open the database and hand it to tauri-plugin-sql.
 /// Call from the app setup hook, after the plugin has been registered.
 pub fn register<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let dir = app.path().app_config_dir()?;
-    std::fs::create_dir_all(&dir)?;
+    std::fs::create_dir_all(app.path().app_config_dir()?)?;
+    let file = path(app)?;
 
     tauri::async_runtime::block_on(async {
-        let pool = open_pool(&dir.join(DB_FILE)).await?;
+        let pool = open_pool(&file).await?;
         app.state::<DbInstances>()
             .0
             .write()

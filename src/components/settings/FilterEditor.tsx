@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { Trash2, Pencil } from "lucide-react";
 import { TextField } from "@/components/ui/TextField";
@@ -15,6 +16,10 @@ import {
 
 export function FilterEditor() {
   const activeAccountId = useAccountStore((s) => s.activeAccountId);
+  const isImap = useAccountStore((s) => {
+    const provider = s.accounts.find((a) => a.id === activeAccountId)?.provider;
+    return provider === "imap" || provider === "pop3";
+  });
   const [filters, setFilters] = useState<DbFilterRule[]>([]);
   const [labels, setLabels] = useState<DbLabel[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -28,6 +33,7 @@ export function FilterEditor() {
   const [criteriaBody, setCriteriaBody] = useState("");
   const [criteriaHasAttachment, setCriteriaHasAttachment] = useState(false);
   const [actionLabel, setActionLabel] = useState("");
+  const [actionMoveTo, setActionMoveTo] = useState("");
   const [actionArchive, setActionArchive] = useState(false);
   const [actionStar, setActionStar] = useState(false);
   const [actionMarkRead, setActionMarkRead] = useState(false);
@@ -56,6 +62,7 @@ export function FilterEditor() {
     setCriteriaBody("");
     setCriteriaHasAttachment(false);
     setActionLabel("");
+    setActionMoveTo("");
     setActionArchive(false);
     setActionStar(false);
     setActionMarkRead(false);
@@ -77,6 +84,7 @@ export function FilterEditor() {
   const buildActions = (): FilterActions => {
     const a: FilterActions = {};
     if (actionLabel) a.applyLabel = actionLabel;
+    if (actionMoveTo) a.moveTo = actionMoveTo;
     if (actionArchive) a.archive = true;
     if (actionStar) a.star = true;
     if (actionMarkRead) a.markRead = true;
@@ -102,7 +110,7 @@ export function FilterEditor() {
 
     resetForm();
     await loadFilters();
-  }, [activeAccountId, name, editingId, resetForm, loadFilters, criteriaFrom, criteriaTo, criteriaSubject, criteriaBody, criteriaHasAttachment, actionLabel, actionArchive, actionStar, actionMarkRead, actionTrash]);
+  }, [activeAccountId, name, editingId, resetForm, loadFilters, criteriaFrom, criteriaTo, criteriaSubject, criteriaBody, criteriaHasAttachment, actionLabel, actionMoveTo, actionArchive, actionStar, actionMarkRead, actionTrash]);
 
   const handleEdit = useCallback((filter: DbFilterRule) => {
     setEditingId(filter.id);
@@ -119,6 +127,7 @@ export function FilterEditor() {
     setCriteriaBody(criteria.body ?? "");
     setCriteriaHasAttachment(criteria.hasAttachment ?? false);
     setActionLabel(actions.applyLabel ?? "");
+    setActionMoveTo(actions.moveTo ?? "");
     setActionArchive(actions.archive ?? false);
     setActionStar(actions.star ?? false);
     setActionMarkRead(actions.markRead ?? false);
@@ -258,6 +267,23 @@ export function FilterEditor() {
             <div className="text-xs font-medium text-text-secondary mb-1.5">Actions</div>
             <div className="space-y-1.5">
               {labels.length > 0 && (
+                <div className="flex items-center gap-2">
+                  <label htmlFor="filter-move-to" className="text-xs text-text-secondary w-20">Move to</label>
+                  <select
+                    id="filter-move-to"
+                    value={actionMoveTo}
+                    onChange={(e) => setActionMoveTo(e.target.value)}
+                    className="flex-1 bg-bg-tertiary text-text-primary text-xs px-2 py-1 rounded border border-border-primary"
+                  >
+                    <option value="">Stay in Inbox</option>
+                    {labels.map((l) => (
+                      <option key={l.id} value={l.id}>{l.name}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {/* On an IMAP account a label is a folder, so moving is all there is */}
+              {labels.length > 0 && !isImap && (
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-text-secondary w-20">Apply label</span>
                   <select

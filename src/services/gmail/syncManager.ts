@@ -6,11 +6,13 @@ import { getSetting } from "../db/settings";
 import { getThreadCountForAccount, deleteAllThreadsForAccount } from "../db/threads";
 import { deleteAllMessagesForAccount } from "../db/messages";
 import { imapInitialSync, imapDeltaSync } from "../imap/imapSync";
+import { handleNewMail } from "../newMail";
 import { clearAllFolderSyncStates } from "../db/folderSyncState";
 import { ensureFreshToken } from "../oauth/oauthTokenManager";
 import { hasCalendarSupport, getCalendarProvider } from "../calendar/providerFactory";
 import { getVisibleCalendars, upsertCalendar, updateCalendarSyncToken } from "../db/calendars";
 import { upsertCalendarEvent, deleteEventByRemoteId } from "../db/calendarEvents";
+import { syncPopAccount } from "../pop3/popSync";
 
 const SYNC_INTERVAL_MS = 60_000; // 60 seconds — delta syncs are lightweight (single API call when idle)
 
@@ -101,6 +103,7 @@ async function syncImapAccount(accountId: string): Promise<void> {
   if (account.history_id) {
     // Delta sync — IMAP uses folder-level UID tracking
     const result = await imapDeltaSync(accountId, syncDays);
+    await handleNewMail(accountId, result.arrivals ?? []);
 
     // Recovery: if delta sync found nothing new but the DB has no threads,
     // the previous initial sync likely failed or stored data incorrectly.
@@ -229,7 +232,21 @@ async function syncAccountInternal(accountId: string): Promise<void> {
       return;
     }
 
-    if (account.provider === "imap") {
+    // Imported from Outlook without server settings: it only holds mail
+    if (account.provider === "pop3" && !account.imap_host) {
+      statusCallback?.(accountId, "done");
+      return;
+    }
+
+    // An account opened from a data file has no password until one is typed
+    const needsPassword = account.provider === "imap" || account.provider === "pop3";
+    if (needsPassword && account.auth_method === "password" && !account.imap_password) {
+      throw new Error("Enter this account's password in Settings, under Accounts");
+    }
+
+    if (account.provider === "pop3") {
+      await syncPopAccount(accountId);
+    } else if (account.provider === "imap") {
       await syncImapAccount(accountId);
     } else {
       await syncGmailAccount(accountId);

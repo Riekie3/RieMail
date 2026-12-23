@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 /**
  * Open a draft from the Drafts view in the composer, tied to the copy on the
  * server so that saving it replaces that copy instead of adding another.
@@ -98,6 +99,11 @@ async function findDraft(
   if (!newest) return null;
 
   const account = await getAccount(accountId);
+  if (account?.provider === "pop3") {
+    // The draft is stored here, so there is no other copy to look for
+    const draft = [...messages].reverse().find((m) => m.id.startsWith("pop-draft-"));
+    return { message: draft ?? newest, draftId: draft?.id ?? null, isImap: true };
+  }
   if (account?.provider !== "imap") {
     return findGmailDraft(accountId, threadId, messages, newest);
   }

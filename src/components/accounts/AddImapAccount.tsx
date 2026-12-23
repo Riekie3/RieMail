@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { useState, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -13,11 +14,19 @@ import {
   KeyRound,
 } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
-import { insertImapAccount, insertOAuthImapAccount } from "@/services/db/accounts";
+import {
+  DataFilePicker,
+  applyDataFileChoice,
+  openChosenDataFile,
+  NEW_DATA_FILE,
+} from "./DataFilePicker";
+import { findAccountFromDataFile } from "@/services/dataFiles";
+import { invalidateProviderConfig } from "@/services/email/providerFactory";
+import { insertImapAccount, insertOAuthImapAccount, setPopAccount } from "@/services/db/accounts";
 import { useAccountStore } from "@/stores/accountStore";
 import {
   discoverSettings,
-  getDefaultImapPort,
+  getDefaultIncomingPort,
   getDefaultSmtpPort,
   type SecurityType,
 } from "@/services/imap/autoDiscovery";
@@ -49,6 +58,9 @@ interface FormState {
   acceptInvalidCerts: boolean;
   // OAuth2 fields
   authMode: AuthMode;
+  incoming: "imap" | "pop3";
+  /** POP only: "" keeps mail on the server, else days after download to delete it. */
+  popDeleteAfterDays: string;
   oauthProvider: string | null;
   oauthClientId: string;
   oauthClientSecret: string;
@@ -73,6 +85,8 @@ const initialFormState: FormState = {
   samePassword: true,
   acceptInvalidCerts: false,
   authMode: "password",
+  incoming: "imap",
+  popDeleteAfterDays: "",
   oauthProvider: null,
   oauthClientId: "",
   oauthClientSecret: "",
@@ -125,6 +139,7 @@ export function AddImapAccount({
   const [imapTest, setImapTest] = useState<TestStatus>({ state: "idle" });
   const [smtpTest, setSmtpTest] = useState<TestStatus>({ state: "idle" });
   const [saving, setSaving] = useState(false);
+  const [dataFile, setDataFile] = useState("");
   const [saveError, setSaveError] = useState<string | null>(null);
   const [discoveryApplied, setDiscoveryApplied] = useState(false);
   const [oauthConnecting, setOauthConnecting] = useState(false);
@@ -166,12 +181,27 @@ export function AddImapAccount({
     }
   }, [form.email, form.imapHost, form.smtpHost, discoveryApplied]);
 
+  const isPop = form.incoming === "pop3";
+
+  const handleIncomingChange = (incoming: "imap" | "pop3") => {
+    const [from, to] = incoming === "pop3" ? ["imap.", "pop."] : ["pop.", "imap."];
+    setForm((prev) => ({
+      ...prev,
+      incoming,
+      imapHost: prev.imapHost.startsWith(from) ? to + prev.imapHost.slice(from.length) : prev.imapHost,
+      imapPort: getDefaultIncomingPort(incoming, prev.imapSecurity),
+    }));
+    setImapTest({ state: "idle" });
+    // POP mail has to be kept somewhere; IMAP mail stays on the server
+    setDataFile(incoming === "pop3" ? NEW_DATA_FILE : "");
+  };
+
   const handleImapSecurityChange = useCallback(
     (security: SecurityType) => {
       setForm((prev) => ({
         ...prev,
         imapSecurity: security,
-        imapPort: getDefaultImapPort(security),
+        imapPort: getDefaultIncomingPort(prev.incoming, security),
       }));
     },
     [],
@@ -285,7 +315,7 @@ export function AddImapAccount({
     setImapTest({ state: "testing" });
     try {
       const result = await invoke<string>(
-        "imap_test_connection",
+        isPop ? "pop3_test_connection" : "imap_test_connection",
         {
           config: {
             host: form.imapHost,
@@ -345,8 +375,17 @@ export function AddImapAccount({
     setSaving(true);
     setSaveError(null);
     try {
-      const accountId = crypto.randomUUID();
       const email = (isOAuth ? form.oauthEmail : null) ?? form.email.trim();
+      // An account already waiting for its password keeps the data file it has
+      const before = await findAccountFromDataFile(email);
+      const chosen = before ? "" : await openChosenDataFile(dataFile, isPop ? email : null);
+      if (chosen === null) {
+        setSaving(false);
+        return;
+      }
+      // The file just opened may be the one holding this account
+      const waiting = before ?? (await findAccountFromDataFile(email));
+      const accountId = waiting ?? crypto.randomUUID();
 
       const imapUsername = form.imapUsername.trim() || null;
 
@@ -384,9 +423,24 @@ export function AddImapAccount({
           smtpPort: form.smtpPort,
           smtpSecurity: form.smtpSecurity,
           authMethod: "password",
-          password: form.samePassword ? form.password : form.password,
+          password: form.password,
+          smtpPassword: form.samePassword ? null : form.smtpPassword,
           imapUsername,
           acceptInvalidCerts: form.acceptInvalidCerts,
+        });
+      }
+
+      if (isPop) {
+        const days = form.popDeleteAfterDays;
+        await setPopAccount(accountId, days === "" ? null : Number(days));
+      }
+
+      if (waiting) {
+        invalidateProviderConfig(accountId);
+      } else {
+        // The account is set up either way; Settings can choose the file later
+        await applyDataFileChoice(accountId, email, chosen).catch((err) => {
+          console.error("Could not use the data file:", err);
         });
       }
 
@@ -659,16 +713,32 @@ export function AddImapAccount({
           Server settings have been auto-configured for your provider. You can adjust them if needed.
         </p>
       )}
+      {!isOAuth && (
+        <div>
+          <label htmlFor="incoming-type" className={labelClass}>
+            Account type
+          </label>
+          <select
+            id="incoming-type"
+            value={form.incoming}
+            onChange={(e) => handleIncomingChange(e.target.value as "imap" | "pop3")}
+            className={selectClass}
+          >
+            <option value="imap">IMAP (mail stays on the server)</option>
+            <option value="pop3">POP3 (mail is downloaded to this PC)</option>
+          </select>
+        </div>
+      )}
       <div>
         <label htmlFor="imap-host" className={labelClass}>
-          IMAP Server
+          {isPop ? "POP3 Server" : "IMAP Server"}
         </label>
         <input
           id="imap-host"
           type="text"
           value={form.imapHost}
           onChange={(e) => updateForm("imapHost", e.target.value)}
-          placeholder="imap.example.com"
+          placeholder={isPop ? "pop.example.com" : "imap.example.com"}
           className={inputClass}
           autoFocus
         />
@@ -795,7 +865,7 @@ export function AddImapAccount({
               htmlFor="smtp-same-password"
               className="text-sm text-text-secondary"
             >
-              Use same password as IMAP
+              Use same password as incoming mail
             </label>
           </div>
           {!form.samePassword && (
@@ -860,7 +930,7 @@ export function AddImapAccount({
       </div>
 
       <div className="space-y-3">
-        {renderTestResult("IMAP Connection", imapTest)}
+        {renderTestResult(isPop ? "POP3 Connection" : "IMAP Connection", imapTest)}
         {renderTestResult("SMTP Connection", smtpTest)}
       </div>
 
@@ -875,6 +945,27 @@ export function AddImapAccount({
             ? "Test Connection"
             : "Re-test Connection"}
       </button>
+
+      {isPop && (
+        <div>
+          <label htmlFor="pop-keep" className={labelClass}>
+            Copy on the server
+          </label>
+          <select
+            id="pop-keep"
+            value={form.popDeleteAfterDays}
+            onChange={(e) => updateForm("popDeleteAfterDays", e.target.value)}
+            className={selectClass}
+          >
+            <option value="">Keep it on the server</option>
+            <option value="0">Delete once downloaded</option>
+            <option value="14">Delete after 14 days</option>
+            <option value="30">Delete after 30 days</option>
+          </select>
+        </div>
+      )}
+
+      <DataFilePicker value={dataFile} onChange={setDataFile} required={isPop} />
 
       {saveError && (
         <div className="bg-danger/10 border border-danger/20 rounded-lg p-3 text-sm text-danger">
@@ -901,7 +992,7 @@ export function AddImapAccount({
     <Modal
       isOpen={true}
       onClose={onClose}
-      title="Add IMAP/SMTP Account"
+      title="Add IMAP or POP Account"
       width="w-full max-w-lg"
     >
       <div className="p-4" onKeyDown={handleKeyDown}>

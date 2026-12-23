@@ -1,3 +1,4 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import { getDb, selectFirstBy } from "./connection";
 import { encryptValue, decryptValue, isEncrypted } from "@/utils/crypto";
 
@@ -23,6 +24,8 @@ export interface DbAccount {
   smtp_security: string | null;
   auth_method: string;
   imap_password: string | null;
+  /** Only set when sending needs a different password from receiving. */
+  smtp_password: string | null;
   oauth_provider: string | null;
   oauth_client_id: string | null;
   oauth_client_secret: string | null;
@@ -34,6 +37,8 @@ export interface DbAccount {
   caldav_home_url: string | null;
   calendar_provider: string | null;
   accept_invalid_certs: number;
+  /** POP only: null keeps mail on the server, 0 removes it once downloaded. */
+  pop_delete_after_days?: number | null;
 }
 
 async function decryptAccountTokens(account: DbAccount): Promise<DbAccount> {
@@ -56,6 +61,13 @@ async function decryptAccountTokens(account: DbAccount): Promise<DbAccount> {
       account.imap_password = await decryptValue(account.imap_password);
     } catch (err) {
       console.warn("Failed to decrypt IMAP password, using raw value:", err);
+    }
+  }
+  if (account.smtp_password && isEncrypted(account.smtp_password)) {
+    try {
+      account.smtp_password = await decryptValue(account.smtp_password);
+    } catch (err) {
+      console.warn("Failed to decrypt SMTP password, using raw value:", err);
     }
   }
   if (account.oauth_client_secret && isEncrypted(account.oauth_client_secret)) {
@@ -115,7 +127,10 @@ export async function insertAccount(account: {
   const encRefreshToken = await encryptValue(account.refreshToken);
   await db.execute(
     `INSERT INTO accounts (id, email, display_name, avatar_url, access_token, refresh_token, token_expires_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
+     -- An account opened from a data file is already here, without its sign-in
+     ON CONFLICT(id) DO UPDATE SET access_token = excluded.access_token,
+       refresh_token = excluded.refresh_token, token_expires_at = excluded.token_expires_at`,
     [
       account.id,
       account.email,
@@ -193,14 +208,20 @@ export async function insertImapAccount(account: {
   smtpSecurity: string;
   authMethod: string;
   password: string;
+  /** Only when sending needs a different password. */
+  smtpPassword?: string | null;
   imapUsername?: string | null;
   acceptInvalidCerts?: boolean;
 }): Promise<void> {
   const db = await getDb();
   const encPassword = await encryptValue(account.password);
+  const encSmtpPassword = account.smtpPassword
+    ? await encryptValue(account.smtpPassword)
+    : null;
   await db.execute(
-    `INSERT INTO accounts (id, email, display_name, avatar_url, access_token, refresh_token, provider, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, auth_method, imap_password, imap_username, accept_invalid_certs)
-     VALUES ($1, $2, $3, $4, NULL, NULL, 'imap', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+    `INSERT INTO accounts (id, email, display_name, avatar_url, access_token, refresh_token, provider, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, auth_method, imap_password, imap_username, accept_invalid_certs, smtp_password)
+     VALUES ($1, $2, $3, $4, NULL, NULL, 'imap', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+     ON CONFLICT(id) DO UPDATE SET provider = 'imap', imap_host = excluded.imap_host, imap_port = excluded.imap_port, imap_security = excluded.imap_security, smtp_host = excluded.smtp_host, smtp_port = excluded.smtp_port, smtp_security = excluded.smtp_security, auth_method = excluded.auth_method, imap_username = excluded.imap_username, accept_invalid_certs = excluded.accept_invalid_certs, imap_password = excluded.imap_password, smtp_password = excluded.smtp_password`,
     [
       account.id,
       account.email,
@@ -216,6 +237,53 @@ export async function insertImapAccount(account: {
       encPassword,
       account.imapUsername || null,
       account.acceptInvalidCerts ? 1 : 0,
+      encSmtpPassword,
+    ],
+  );
+}
+
+/** Turn a server account into a POP one. Its imap_* columns name the incoming server. */
+export async function setPopAccount(id: string, deleteAfterDays: number | null): Promise<void> {
+  const db = await getDb();
+  await db.execute(
+    "UPDATE accounts SET provider = 'pop3', pop_delete_after_days = $1 WHERE id = $2",
+    [deleteAfterDays, id],
+  );
+}
+
+/**
+ * A POP account brought over from another program, still waiting for its
+ * password. Without server settings it only holds mail.
+ */
+export async function insertImportedPopAccount(account: {
+  id: string;
+  email: string;
+  displayName: string | null;
+  username?: string;
+  incomingHost?: string;
+  incomingPort?: number;
+  incomingSecurity?: string;
+  smtpHost?: string;
+  smtpPort?: number;
+  smtpSecurity?: string;
+  deleteAfterDays?: number | null;
+}): Promise<void> {
+  const db = await getDb();
+  await db.execute(
+    `INSERT INTO accounts (id, email, display_name, access_token, refresh_token, provider, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, auth_method, imap_password, imap_username, pop_delete_after_days)
+     VALUES ($1, $2, $3, NULL, NULL, 'pop3', $4, $5, $6, $7, $8, $9, 'password', NULL, $10, $11)`,
+    [
+      account.id,
+      account.email,
+      account.displayName,
+      account.incomingHost ?? null,
+      account.incomingPort ?? null,
+      account.incomingSecurity ?? null,
+      account.smtpHost ?? null,
+      account.smtpPort ?? null,
+      account.smtpSecurity ?? null,
+      !account.username || account.username === account.email ? null : account.username,
+      account.deleteAfterDays ?? null,
     ],
   );
 }
@@ -305,7 +373,8 @@ export async function insertOAuthImapAccount(account: {
     : null;
   await db.execute(
     `INSERT INTO accounts (id, email, display_name, avatar_url, access_token, refresh_token, token_expires_at, provider, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, auth_method, imap_password, oauth_provider, oauth_client_id, oauth_client_secret, imap_username, accept_invalid_certs)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, 'imap', $8, $9, $10, $11, $12, $13, 'oauth2', NULL, $14, $15, $16, $17, $18)`,
+     VALUES ($1, $2, $3, $4, $5, $6, $7, 'imap', $8, $9, $10, $11, $12, $13, 'oauth2', NULL, $14, $15, $16, $17, $18)
+     ON CONFLICT(id) DO UPDATE SET provider = 'imap', imap_host = excluded.imap_host, imap_port = excluded.imap_port, imap_security = excluded.imap_security, smtp_host = excluded.smtp_host, smtp_port = excluded.smtp_port, smtp_security = excluded.smtp_security, auth_method = excluded.auth_method, imap_username = excluded.imap_username, accept_invalid_certs = excluded.accept_invalid_certs, access_token = excluded.access_token, refresh_token = excluded.refresh_token, token_expires_at = excluded.token_expires_at, oauth_provider = excluded.oauth_provider, oauth_client_id = excluded.oauth_client_id, oauth_client_secret = excluded.oauth_client_secret`,
     [
       account.id,
       account.email,

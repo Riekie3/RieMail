@@ -1,6 +1,7 @@
+// Modified for RieMail by Rie Sources. See NOTICE.
 import type { ParsedMessage } from "../gmail/messageParser";
 
-export type AccountProvider = "gmail_api" | "imap" | "caldav";
+export type AccountProvider = "gmail_api" | "imap" | "pop3" | "caldav";
 
 export interface EmailFolder {
   id: string;
@@ -15,6 +16,8 @@ export interface EmailFolder {
 
 export interface SyncResult {
   messages: ParsedMessage[];
+  /** Those of the messages that are new to this PC, for rules and notifications. */
+  arrivals?: ParsedMessage[];
   folderStatus?: {
     uidvalidity: number;
     lastUid: number;

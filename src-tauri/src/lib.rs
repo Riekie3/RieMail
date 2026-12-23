@@ -8,10 +8,15 @@ use tauri::{Emitter, Manager};
 use tauri_plugin_autostart::MacosLauncher;
 
 mod commands;
+mod data_file;
 mod db;
 mod imap;
 mod oauth;
+mod pop3;
+mod pst;
+mod wlm;
 mod smtp;
+mod unsubscribe;
 
 #[tauri::command]
 fn close_splashscreen(app: tauri::AppHandle) {
@@ -42,11 +47,15 @@ fn set_tray_tooltip(app: tauri::AppHandle, tooltip: String) -> Result<(), String
     }
 }
 
+/// Development builds only: a released app has no developer tools.
 #[tauri::command]
 fn open_devtools(app: tauri::AppHandle) {
+    #[cfg(debug_assertions)]
     if let Some(w) = app.get_webview_window("main") {
         w.open_devtools();
     }
+    #[cfg(not(debug_assertions))]
+    let _ = app;
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -89,6 +98,25 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_os::init())
         .invoke_handler(tauri::generate_handler![
+            pop3::pop3_test_connection,
+            pop3::pop3_fetch,
+            pop3::pop3_delete,
+            pop3::pop3_attachment,
+            pop3::pop3_store,
+            data_file::data_file_create,
+            data_file::data_file_inspect,
+            data_file::data_file_flush,
+            data_file::data_file_export,
+            data_file::data_file_load,
+            data_file::data_file_copy,
+            data_file::data_file_save_raw,
+            data_file::data_file_delete_raw,
+            wlm::wlm_scan,
+            wlm::wlm_read,
+            pst::pst_scan,
+            pst::pst_read,
+            data_file::data_file_read_raw,
+            unsubscribe::unsubscribe_one_click,
             oauth::start_oauth_server,
             oauth::oauth_exchange_token,
             oauth::oauth_refresh_token,
@@ -112,7 +140,6 @@ pub fn run() {
             commands::imap_append_message,
             commands::imap_search_folder,
             commands::imap_sync_folder,
-            commands::imap_raw_fetch_diagnostic,
             commands::imap_delta_check,
             commands::smtp_send_email,
             commands::smtp_test_connection,
@@ -262,8 +289,13 @@ pub fn run() {
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                data_file::flush_on_exit(app);
+            }
+        });
 
     log::info!("Tauri application exited normally");
 }

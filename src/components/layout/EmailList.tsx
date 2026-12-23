@@ -14,7 +14,6 @@ import { getThreadsForAccount, getThreadsForCategory, getThreadLabelIds, deleteT
 import { getCategoriesForThreads, getCategoryUnreadCounts } from "@/services/db/threadCategories";
 import { getActiveFollowUpThreadIds } from "@/services/db/followUpReminders";
 import { getBundleRules, getHeldThreadIds, getBundleSummaries, type DbBundleRule } from "@/services/db/bundleRules";
-import { getGmailClient } from "@/services/gmail/tokenManager";
 import { useLabelStore } from "@/stores/labelStore";
 import { useSmartFolderStore } from "@/stores/smartFolderStore";
 import { useContextMenuStore } from "@/stores/contextMenuStore";
@@ -29,6 +28,7 @@ import {
   NoAccountIllustration,
   GenericEmptyIllustration,
 } from "../ui/illustrations";
+import { archiveThread, trashThread, spamThread, permanentDeleteThread } from "@/services/emailActions";
 
 const PAGE_SIZE = 50;
 
@@ -114,23 +114,19 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
     }
   }, [activeLabel, handleDraftClick]);
 
+  // Through emailActions, which works for every kind of account and offline
   const handleBulkDelete = async () => {
     if (!activeAccountId || multiSelectCount === 0) return;
     const isTrashView = activeLabel === "trash";
     const ids = [...selectedThreadIds];
     removeThreads(ids);
-    try {
-      const client = await getGmailClient(activeAccountId);
-      await Promise.all(ids.map(async (id) => {
-        if (isTrashView) {
-          await client.deleteThread(id);
-          await deleteThreadFromDb(activeAccountId, id);
-        } else {
-          await client.modifyThread(id, ["TRASH"], ["INBOX"]);
-        }
-      }));
-    } catch (err) {
-      console.error("Bulk delete failed:", err);
+    for (const id of ids) {
+      if (isTrashView) {
+        await permanentDeleteThread(activeAccountId, id, []);
+        await deleteThreadFromDb(activeAccountId, id);
+      } else {
+        await trashThread(activeAccountId, id, []);
+      }
     }
   };
 
@@ -138,12 +134,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
     if (!activeAccountId || multiSelectCount === 0) return;
     const ids = [...selectedThreadIds];
     removeThreads(ids);
-    try {
-      const client = await getGmailClient(activeAccountId);
-      await Promise.all(ids.map((id) => client.modifyThread(id, undefined, ["INBOX"])));
-    } catch (err) {
-      console.error("Bulk archive failed:", err);
-    }
+    for (const id of ids) await archiveThread(activeAccountId, id, []);
   };
 
   const handleBulkSpam = async () => {
@@ -151,16 +142,7 @@ export function EmailList({ width, listRef }: { width?: number; listRef?: React.
     const ids = [...selectedThreadIds];
     const isSpamView = activeLabel === "spam";
     removeThreads(ids);
-    try {
-      const client = await getGmailClient(activeAccountId);
-      await Promise.all(ids.map((id) =>
-        isSpamView
-          ? client.modifyThread(id, ["INBOX"], ["SPAM"])
-          : client.modifyThread(id, ["SPAM"], ["INBOX"]),
-      ));
-    } catch (err) {
-      console.error("Bulk spam failed:", err);
-    }
+    for (const id of ids) await spamThread(activeAccountId, id, [], !isSpamView);
   };
 
   const searchThreadIds = useThreadStore((s) => s.searchThreadIds);
@@ -684,7 +666,7 @@ function EmptyStateForContext({
     return <EmptyState icon={Filter} title={`No ${readFilter} emails`} subtitle="Try changing the filter" />;
   }
   if (!activeAccountId) {
-    return <EmptyState illustration={NoAccountIllustration} title="No account connected" subtitle="Add a Gmail account to get started" />;
+    return <EmptyState illustration={NoAccountIllustration} title="No account connected" subtitle="Add an email account to get started" />;
   }
 
   switch (activeLabel) {

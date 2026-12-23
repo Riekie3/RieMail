@@ -5,9 +5,11 @@ import { useUIStore } from "@/stores/uiStore";
 import { navigateToLabel, navigateToSettings } from "@/router/navigate";
 import { useAccountStore } from "@/stores/accountStore";
 import { getSetting, setSetting, getSecureSetting, setSecureSetting } from "@/services/db/settings";
-import { PROVIDER_MODELS } from "@/services/ai/types";
+import { DEFAULT_MODELS, PROVIDER_MODELS, resolveModel } from "@/services/ai/types";
 import { deleteAccount } from "@/services/db/accounts";
 import { removeClient, reauthorizeAccount } from "@/services/gmail/tokenManager";
+import { releaseAccount } from "@/services/dataFiles";
+import { DataFilesSettings } from "./DataFilesSettings";
 import { triggerSync, forceFullSync, resyncAccount } from "@/services/gmail/syncManager";
 import {
   registerComposeShortcut,
@@ -113,17 +115,15 @@ export function SettingsPage() {
   const [phishingDetectionEnabled, setPhishingDetectionEnabled] = useState(true);
   const [phishingSensitivity, setPhishingSensitivity] = useState<"low" | "default" | "high">("default");
   const [autostartEnabled, setAutostartEnabled] = useState(false);
-  const [aiProvider, setAiProvider] = useState<"claude" | "openai" | "gemini" | "ollama" | "copilot">("claude");
+  const [aiProvider, setAiProvider] = useState<"claude" | "openai" | "gemini" | "ollama">("claude");
   const [claudeApiKey, setClaudeApiKey] = useState("");
   const [openaiApiKey, setOpenaiApiKey] = useState("");
   const [geminiApiKey, setGeminiApiKey] = useState("");
-  const [copilotApiKey, setCopilotApiKey] = useState("");
   const [ollamaServerUrl, setOllamaServerUrl] = useState("http://localhost:11434");
   const [ollamaModel, setOllamaModel] = useState("llama3.2");
-  const [claudeModel, setClaudeModel] = useState("claude-haiku-4-5-20251001");
-  const [openaiModel, setOpenaiModel] = useState("gpt-4o-mini");
-  const [geminiModel, setGeminiModel] = useState("gemini-2.5-flash-preview-05-20");
-  const [copilotModel, setCopilotModel] = useState("openai/gpt-4o-mini");
+  const [claudeModel, setClaudeModel] = useState(DEFAULT_MODELS.claude);
+  const [openaiModel, setOpenaiModel] = useState(DEFAULT_MODELS.openai);
+  const [geminiModel, setGeminiModel] = useState(DEFAULT_MODELS.gemini);
   const [aiEnabled, setAiEnabled] = useState(true);
   const [aiAutoCategorize, setAiAutoCategorize] = useState(true);
   const [aiAutoSummarize, setAiAutoSummarize] = useState(true);
@@ -175,27 +175,23 @@ export function SettingsPage() {
 
       // Load AI settings
       const provider = await getSetting("ai_provider");
-      if (provider === "openai" || provider === "gemini" || provider === "ollama" || provider === "copilot") setAiProvider(provider);
+      if (provider === "openai" || provider === "gemini" || provider === "ollama") setAiProvider(provider);
       const ollamaUrl = await getSetting("ollama_server_url");
       if (ollamaUrl) setOllamaServerUrl(ollamaUrl);
       const ollamaModelVal = await getSetting("ollama_model");
       if (ollamaModelVal) setOllamaModel(ollamaModelVal);
       const claudeModelVal = await getSetting("claude_model");
-      if (claudeModelVal) setClaudeModel(claudeModelVal);
+      setClaudeModel(resolveModel("claude", claudeModelVal));
       const openaiModelVal = await getSetting("openai_model");
-      if (openaiModelVal) setOpenaiModel(openaiModelVal);
+      setOpenaiModel(resolveModel("openai", openaiModelVal));
       const geminiModelVal = await getSetting("gemini_model");
-      if (geminiModelVal) setGeminiModel(geminiModelVal);
+      setGeminiModel(resolveModel("gemini", geminiModelVal));
       const aiKey = await getSecureSetting("claude_api_key");
       setClaudeApiKey(aiKey ?? "");
       const oaiKey = await getSecureSetting("openai_api_key");
       setOpenaiApiKey(oaiKey ?? "");
       const gemKey = await getSecureSetting("gemini_api_key");
       setGeminiApiKey(gemKey ?? "");
-      const copKey = await getSecureSetting("copilot_api_key");
-      setCopilotApiKey(copKey ?? "");
-      const copilotModelVal = await getSetting("copilot_model");
-      if (copilotModelVal) setCopilotModel(copilotModelVal);
       const aiEn = await getSetting("ai_enabled");
       setAiEnabled(aiEn !== "false");
       const aiCat = await getSetting("ai_auto_categorize");
@@ -308,6 +304,7 @@ export function SettingsPage() {
   const handleRemoveAccount = useCallback(
     async (accountId: string) => {
       removeClient(accountId);
+      await releaseAccount(accountId);
       await deleteAccount(accountId);
       removeAccountFromStore(accountId);
     },
@@ -855,7 +852,7 @@ export function SettingsPage() {
                     ) : (
                       <div className="space-y-2">
                         {accounts.filter((a) => a.provider !== "caldav").map((account) => {
-                          const providerLabel = account.provider === "imap" ? "IMAP" : "Gmail";
+                          const providerLabel = account.provider === "imap" ? "IMAP" : account.provider === "pop3" ? "POP3" : "Gmail";
                           return (
                             <div
                               key={account.id}
@@ -873,16 +870,18 @@ export function SettingsPage() {
                                 </div>
                               </div>
                               <div className="flex items-center gap-3">
-                                <button
-                                  onClick={() => handleReauthorizeAccount(account.id, account.email)}
-                                  disabled={reauthStatus[account.id] === "authorizing"}
-                                  className="text-xs text-accent hover:text-accent-hover transition-colors disabled:opacity-50"
-                                >
-                                  {reauthStatus[account.id] === "authorizing" && "Waiting..."}
-                                  {reauthStatus[account.id] === "done" && "Done!"}
-                                  {reauthStatus[account.id] === "error" && "Failed"}
-                                  {(!reauthStatus[account.id] || reauthStatus[account.id] === "idle") && "Re-authorize"}
-                                </button>
+                                {(account.provider === "gmail_api" || account.provider === undefined) && (
+                                  <button
+                                    onClick={() => handleReauthorizeAccount(account.id, account.email)}
+                                    disabled={reauthStatus[account.id] === "authorizing"}
+                                    className="text-xs text-accent hover:text-accent-hover transition-colors disabled:opacity-50"
+                                  >
+                                    {reauthStatus[account.id] === "authorizing" && "Waiting..."}
+                                    {reauthStatus[account.id] === "done" && "Done!"}
+                                    {reauthStatus[account.id] === "error" && "Failed"}
+                                    {(!reauthStatus[account.id] || reauthStatus[account.id] === "idle") && "Re-authorize"}
+                                  </button>
+                                )}
                                 <button
                                   onClick={() => handleResyncAccount(account.id)}
                                   disabled={resyncStatus[account.id] === "syncing"}
@@ -905,6 +904,10 @@ export function SettingsPage() {
                         })}
                       </div>
                     )}
+                  </Section>
+
+                  <Section title="Data Files">
+                    <DataFilesSettings />
                   </Section>
 
                   {accounts.some((a) => a.provider === "caldav") && (
@@ -1048,7 +1051,7 @@ export function SettingsPage() {
                       <select
                         value={aiProvider}
                         onChange={async (e) => {
-                          const val = e.target.value as "claude" | "openai" | "gemini" | "ollama" | "copilot";
+                          const val = e.target.value as "claude" | "openai" | "gemini" | "ollama";
                           setAiProvider(val);
                           setAiTestResult(null);
                           await setSetting("ai_provider", val);
@@ -1061,7 +1064,6 @@ export function SettingsPage() {
                         <option value="openai">OpenAI</option>
                         <option value="gemini">Gemini (Google)</option>
                         <option value="ollama">Local AI (Ollama / LMStudio)</option>
-                        <option value="copilot">GitHub Copilot</option>
                       </select>
                     </SettingRow>
                     <p className="text-xs text-text-tertiary">
@@ -1069,7 +1071,6 @@ export function SettingsPage() {
                       {aiProvider === "openai" && `Uses ${PROVIDER_MODELS.openai.find((m) => m.id === openaiModel)?.label ?? openaiModel}.`}
                       {aiProvider === "gemini" && `Uses ${PROVIDER_MODELS.gemini.find((m) => m.id === geminiModel)?.label ?? geminiModel}.`}
                       {aiProvider === "ollama" && "Connect to a local Ollama or LMStudio server. No API key required."}
-                      {aiProvider === "copilot" && `Uses ${PROVIDER_MODELS.copilot.find((m) => m.id === copilotModel)?.label ?? copilotModel}. Requires a GitHub PAT with models:read permission.`}
                     </p>
                   </Section>
 
@@ -1143,7 +1144,6 @@ export function SettingsPage() {
                           label={
                             aiProvider === "claude" ? "Anthropic API Key"
                             : aiProvider === "openai" ? "OpenAI API Key"
-                            : aiProvider === "copilot" ? "GitHub Personal Access Token"
                             : "Google AI API Key"
                           }
                           size="md"
@@ -1151,19 +1151,16 @@ export function SettingsPage() {
                           value={
                             aiProvider === "claude" ? claudeApiKey
                             : aiProvider === "openai" ? openaiApiKey
-                            : aiProvider === "copilot" ? copilotApiKey
                             : geminiApiKey
                           }
                           onChange={(e) => {
                             if (aiProvider === "claude") setClaudeApiKey(e.target.value);
                             else if (aiProvider === "openai") setOpenaiApiKey(e.target.value);
-                            else if (aiProvider === "copilot") setCopilotApiKey(e.target.value);
                             else setGeminiApiKey(e.target.value);
                           }}
                           placeholder={
                             aiProvider === "claude" ? "sk-ant-..."
                             : aiProvider === "openai" ? "sk-..."
-                            : aiProvider === "copilot" ? "ghp_..."
                             : "AI..."
                           }
                         />
@@ -1172,7 +1169,6 @@ export function SettingsPage() {
                             value={
                               aiProvider === "claude" ? claudeModel
                               : aiProvider === "openai" ? openaiModel
-                              : aiProvider === "copilot" ? copilotModel
                               : geminiModel
                             }
                             onChange={async (e) => {
@@ -1181,11 +1177,9 @@ export function SettingsPage() {
                                 claude: "claude_model",
                                 openai: "openai_model",
                                 gemini: "gemini_model",
-                                copilot: "copilot_model",
                               } as const;
                               if (aiProvider === "claude") setClaudeModel(val);
                               else if (aiProvider === "openai") setOpenaiModel(val);
-                              else if (aiProvider === "copilot") setCopilotModel(val);
                               else setGeminiModel(val);
                               await setSetting(modelSettingMap[aiProvider], val);
                               const { clearProviderClients } = await import("@/services/ai/providerManager");
@@ -1207,12 +1201,10 @@ export function SettingsPage() {
                                 claude: "claude_api_key",
                                 openai: "openai_api_key",
                                 gemini: "gemini_api_key",
-                                copilot: "copilot_api_key",
                               } as const;
                               const keyValue =
                                 aiProvider === "claude" ? claudeApiKey.trim()
                                 : aiProvider === "openai" ? openaiApiKey.trim()
-                                : aiProvider === "copilot" ? copilotApiKey.trim()
                                 : geminiApiKey.trim();
                               if (keyValue) {
                                 await setSecureSetting(keySettingMap[aiProvider], keyValue);
@@ -1225,7 +1217,6 @@ export function SettingsPage() {
                             disabled={
                               !(aiProvider === "claude" ? claudeApiKey.trim()
                               : aiProvider === "openai" ? openaiApiKey.trim()
-                              : aiProvider === "copilot" ? copilotApiKey.trim()
                               : geminiApiKey.trim())
                             }
                           >
@@ -1250,7 +1241,6 @@ export function SettingsPage() {
                             disabled={
                               !(aiProvider === "claude" ? claudeApiKey.trim()
                               : aiProvider === "openai" ? openaiApiKey.trim()
-                              : aiProvider === "copilot" ? copilotApiKey.trim()
                               : geminiApiKey.trim()) || aiTesting
                             }
                             className="bg-bg-tertiary text-text-primary border border-border-primary"
@@ -1701,27 +1691,29 @@ function DeveloperTab() {
         </div>
       </Section>
 
-      <Section title="Developer Tools">
-        <div className="flex items-center justify-between">
-          <div>
-            <span className="text-sm text-text-secondary">Open DevTools</span>
-            <p className="text-xs text-text-tertiary mt-0.5">
-              Open the WebView developer tools inspector
-            </p>
+      {import.meta.env.DEV && (
+        <Section title="Developer Tools">
+          <div className="flex items-center justify-between">
+            <div>
+              <span className="text-sm text-text-secondary">Open DevTools</span>
+              <p className="text-xs text-text-tertiary mt-0.5">
+                Open the WebView developer tools inspector
+              </p>
+            </div>
+            <Button
+              variant="secondary"
+              size="md"
+              onClick={async () => {
+                const { invoke } = await import("@tauri-apps/api/core");
+                await invoke("open_devtools");
+              }}
+              className="bg-bg-tertiary text-text-primary border border-border-primary"
+            >
+              Open DevTools
+            </Button>
           </div>
-          <Button
-            variant="secondary"
-            size="md"
-            onClick={async () => {
-              const { invoke } = await import("@tauri-apps/api/core");
-              await invoke("open_devtools");
-            }}
-            className="bg-bg-tertiary text-text-primary border border-border-primary"
-          >
-            Open DevTools
-          </Button>
-        </div>
-      </Section>
+        </Section>
+      )}
     </>
   );
 }
@@ -2001,7 +1993,7 @@ function ImapCalDavSection() {
   }, [activeAccountId]);
 
   const activeUiAccount = accounts.find((a) => a.id === activeAccountId);
-  const isImap = activeUiAccount?.provider === "imap";
+  const isImap = activeUiAccount?.provider === "imap" || activeUiAccount?.provider === "pop3";
 
   if (!isImap || !account) return null;
 
