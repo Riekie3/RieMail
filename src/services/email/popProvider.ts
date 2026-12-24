@@ -5,7 +5,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { ImapSmtpProvider } from "./imapSmtpProvider";
 import type { SyncResult } from "./types";
-import { syncPopAccount } from "../pop3/popSync";
+import { requestServerDelete, syncPopAccount } from "../pop3/popSync";
 import { storeLocalMessage } from "../pop3/popStore";
 import { dataFileOfAccount } from "../dataFiles";
 import { buildImapConfig } from "../imap/imapConfigBuilder";
@@ -31,13 +31,17 @@ export class PopProvider extends ImapSmtpProvider {
   // The mail is here, and emailActions has already changed it here
   override async archive(): Promise<void> {}
   override async trash(): Promise<void> {}
-  override async permanentDelete(): Promise<void> {}
   override async markRead(): Promise<void> {}
   override async star(): Promise<void> {}
   override async spam(): Promise<void> {}
   override async moveToFolder(): Promise<void> {}
   override async addLabel(): Promise<void> {}
   override async removeLabel(): Promise<void> {}
+
+  // Removed from the server at the next check, if the account asks for that
+  override async permanentDelete(_threadId: string, messageIds: string[]): Promise<void> {
+    await requestServerDelete(this.accountId, messageIds);
+  }
 
   override async fetchAttachment(messageId: string, partId: string): Promise<{ data: string; size: number }> {
     const data = await invoke<string>("pop3_attachment", {

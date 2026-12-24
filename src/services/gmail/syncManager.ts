@@ -245,7 +245,9 @@ async function syncAccountInternal(accountId: string): Promise<void> {
     }
 
     if (account.provider === "pop3") {
-      await syncPopAccount(accountId);
+      await syncPopAccount(accountId, (current, total) => {
+        statusCallback?.(accountId, "syncing", { phase: "messages", current, total });
+      });
     } else if (account.provider === "imap") {
       await syncImapAccount(accountId);
     } else {
@@ -359,9 +361,13 @@ export async function forceFullSync(accountIds: string[]): Promise<void> {
  * then runs a fresh initial sync.
  */
 export async function resyncAccount(accountId: string): Promise<void> {
-  await deleteAllThreadsForAccount(accountId);
-  await deleteAllMessagesForAccount(accountId);
-  await clearAccountHistoryId(accountId);
-  await clearAllFolderSyncStates(accountId);
+  const account = await getAccount(accountId);
+  // POP mail exists only on this PC: deleting it to fetch it again would lose it
+  if (account?.provider !== "pop3") {
+    await deleteAllThreadsForAccount(accountId);
+    await deleteAllMessagesForAccount(accountId);
+    await clearAccountHistoryId(accountId);
+    await clearAllFolderSyncStates(accountId);
+  }
   await runSync([accountId]);
 }

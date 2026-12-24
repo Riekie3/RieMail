@@ -1,9 +1,13 @@
 // @vitest-environment node
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { runMigrations } from "../db/migrations";
 import { syncPopAccount } from "./popSync";
 import { createPopFolders } from "./popStore";
-import { trashThread, archiveThread, moveThreadToLabel, markThreadRead } from "../emailActions";
+import {
+  trashThread, archiveThread, moveThreadToLabel, markThreadRead, permanentDeleteThread,
+} from "../emailActions";
+import { resyncAccount } from "../gmail/syncManager";
 import { useAccountStore } from "@/stores/accountStore";
 import { useUIStore } from "@/stores/uiStore";
 import { createSqliteDatabase } from "@/test/sqliteDatabase";
@@ -22,6 +26,7 @@ vi.mock("@/utils/crypto", () => ({
   isEncrypted: vi.fn(() => false),
 }));
 vi.mock("../newMail", () => ({ handleNewMail: vi.fn() }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 
 function mail(id: string, extra: Record<string, unknown> = {}) {
   return {
@@ -89,6 +94,10 @@ describe("a POP account", () => {
     useUIStore.setState({ isOnline: false });
   });
 
+  const threadOf = async (messageId: string) =>
+    (await db.select<{ thread_id: string }[]>("SELECT thread_id FROM messages WHERE id = $1", [messageId]))[0]!
+      .thread_id;
+
   it("downloads mail once, replies joining their conversation", async () => {
     server = [mail("1"), mail("2", { in_reply_to: "1@example.com", date: 2000 })];
 
@@ -142,5 +151,79 @@ describe("a POP account", () => {
 
     expect(await db.select("SELECT id FROM messages")).toEqual([{ id: "imported-acc-1" }]);
     expect(await db.select("SELECT uidl FROM pop3_uidls")).toEqual([{ uidl: "1" }]);
+  });
+
+  it("keeps its mail on Resync, having nowhere to fetch it again from", async () => {
+    server = [mail("1")];
+    await syncPopAccount("acc");
+
+    await resyncAccount("acc");
+
+    expect(await threads()).toHaveLength(1);
+  });
+
+  it("removes from the server what is deleted from Trash, when asked to", async () => {
+    await db.execute("UPDATE accounts SET pop_delete_on_remove = 1");
+    server = [mail("1"), mail("2")];
+    await syncPopAccount("acc");
+    const id = await threadOf("pop-acc-1");
+
+    await trashThread("acc", id, []);
+    await syncPopAccount("acc");
+    expect(deleted).toEqual([]);
+
+    await permanentDeleteThread("acc", id, []);
+    await syncPopAccount("acc");
+    expect(deleted).toEqual(["1"]);
+  });
+
+  it("leaves deleted mail on the server unless asked to remove it", async () => {
+    server = [mail("1")];
+    await syncPopAccount("acc");
+
+    await permanentDeleteThread("acc", await threadOf("pop-acc-1"), []);
+    await syncPopAccount("acc");
+
+    expect(deleted).toEqual([]);
+    expect(await threads()).toEqual([]);
+  });
+
+  it("removes from the server the mail whose imported copy is deleted", async () => {
+    await db.execute("UPDATE accounts SET pop_delete_on_remove = 1");
+    await db.execute("INSERT INTO threads (id, account_id) VALUES ('t', 'acc')");
+    await db.execute(
+      "INSERT INTO messages (id, account_id, thread_id, message_id_header, date) VALUES ('imported-acc-1', 'acc', 't', '1@example.com', 1)",
+    );
+    server = [mail("1")];
+    await syncPopAccount("acc");
+
+    await permanentDeleteThread("acc", "t", []);
+    await syncPopAccount("acc");
+
+    expect(deleted).toEqual(["1"]);
+  });
+
+  it("counts the download across batches", async () => {
+    let tell: (done: number, total: number) => void = () => {};
+    vi.mocked(listen).mockImplementationOnce(async (_event, handler) => {
+      tell = (done, total) =>
+        (handler as (e: unknown) => void)({ payload: { accountId: "acc", done, total } });
+      return () => {};
+    });
+    const batches = [mail("1"), mail("2")];
+    const usual = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command !== "pop3_fetch") return usual(command, args);
+      const message = batches.shift()!;
+      const remaining = batches.length;
+      tell(1, remaining + 1);
+      return { messages: [message], remaining, serverUidls: ["1", "2"], problems: [] };
+    });
+    const seen: [number, number][] = [];
+
+    await syncPopAccount("acc", (current, total) => seen.push([current, total]));
+    vi.mocked(invoke).mockImplementation(usual);
+
+    expect(seen).toEqual([[1, 2], [2, 2]]);
   });
 });

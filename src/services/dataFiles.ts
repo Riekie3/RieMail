@@ -46,6 +46,7 @@ const SETTINGS_COLUMNS = [
   "oauth_client_id",
   "accept_invalid_certs",
   "pop_delete_after_days",
+  "pop_delete_on_remove",
 ];
 
 export async function listDataFiles(): Promise<DataFile[]> {

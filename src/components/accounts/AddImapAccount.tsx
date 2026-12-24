@@ -21,6 +21,7 @@ import {
   NEW_DATA_FILE,
 } from "./DataFilePicker";
 import { findAccountFromDataFile } from "@/services/dataFiles";
+import { PopServerCopyFields, type ServerCopy } from "./PopServerCopy";
 import { invalidateProviderConfig } from "@/services/email/providerFactory";
 import { insertImapAccount, insertOAuthImapAccount, setPopAccount } from "@/services/db/accounts";
 import { useAccountStore } from "@/stores/accountStore";
@@ -60,7 +61,7 @@ interface FormState {
   authMode: AuthMode;
   incoming: "imap" | "pop3";
   /** POP only: "" keeps mail on the server, else days after download to delete it. */
-  popDeleteAfterDays: string;
+  popServerCopy: ServerCopy;
   oauthProvider: string | null;
   oauthClientId: string;
   oauthClientSecret: string;
@@ -86,7 +87,7 @@ const initialFormState: FormState = {
   acceptInvalidCerts: false,
   authMode: "password",
   incoming: "imap",
-  popDeleteAfterDays: "",
+  popServerCopy: { days: null, deleteOnRemove: false },
   oauthProvider: null,
   oauthClientId: "",
   oauthClientSecret: "",
@@ -431,8 +432,8 @@ export function AddImapAccount({
       }
 
       if (isPop) {
-        const days = form.popDeleteAfterDays;
-        await setPopAccount(accountId, days === "" ? null : Number(days));
+        const { days, deleteOnRemove } = form.popServerCopy;
+        await setPopAccount(accountId, days, deleteOnRemove);
       }
 
       if (waiting) {
@@ -947,22 +948,11 @@ export function AddImapAccount({
       </button>
 
       {isPop && (
-        <div>
-          <label htmlFor="pop-keep" className={labelClass}>
-            Copy on the server
-          </label>
-          <select
-            id="pop-keep"
-            value={form.popDeleteAfterDays}
-            onChange={(e) => updateForm("popDeleteAfterDays", e.target.value)}
-            className={selectClass}
-          >
-            <option value="">Keep it on the server</option>
-            <option value="0">Delete once downloaded</option>
-            <option value="14">Delete after 14 days</option>
-            <option value="30">Delete after 30 days</option>
-          </select>
-        </div>
+        <PopServerCopyFields
+          idPrefix="new-pop"
+          value={form.popServerCopy}
+          onChange={(value) => updateForm("popServerCopy", value)}
+        />
       )}
 
       <DataFilePicker value={dataFile} onChange={setDataFile} required={isPop} />

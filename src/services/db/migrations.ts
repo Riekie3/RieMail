@@ -855,6 +855,14 @@ const MIGRATIONS = [
       ${dataFileTriggers()}
     `,
   },
+  {
+    version: 27,
+    description: "Remove mail from a POP server when it is deleted here",
+    sql: `
+      ALTER TABLE accounts ADD COLUMN pop_delete_on_remove INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE pop3_uidls ADD COLUMN delete_requested INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];
 
 /**

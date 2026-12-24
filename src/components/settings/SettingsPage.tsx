@@ -10,6 +10,7 @@ import { deleteAccount } from "@/services/db/accounts";
 import { removeClient, reauthorizeAccount } from "@/services/gmail/tokenManager";
 import { releaseAccount } from "@/services/dataFiles";
 import { DataFilesSettings } from "./DataFilesSettings";
+import { PopServerSettings } from "@/components/accounts/PopServerCopy";
 import { triggerSync, forceFullSync, resyncAccount } from "@/services/gmail/syncManager";
 import {
   registerComposeShortcut,
@@ -854,10 +855,8 @@ export function SettingsPage() {
                         {accounts.filter((a) => a.provider !== "caldav").map((account) => {
                           const providerLabel = account.provider === "imap" ? "IMAP" : account.provider === "pop3" ? "POP3" : "Gmail";
                           return (
-                            <div
-                              key={account.id}
-                              className="flex items-center justify-between py-2.5 px-4 bg-bg-secondary rounded-lg"
-                            >
+                            <div key={account.id} className="py-2.5 px-4 bg-bg-secondary rounded-lg">
+                            <div className="flex items-center justify-between">
                               <div>
                                 <div className="text-sm font-medium text-text-primary flex items-center gap-2">
                                   {account.displayName ?? account.email}
@@ -882,16 +881,19 @@ export function SettingsPage() {
                                     {(!reauthStatus[account.id] || reauthStatus[account.id] === "idle") && "Re-authorize"}
                                   </button>
                                 )}
-                                <button
-                                  onClick={() => handleResyncAccount(account.id)}
-                                  disabled={resyncStatus[account.id] === "syncing"}
-                                  className="text-xs text-accent hover:text-accent-hover transition-colors disabled:opacity-50"
-                                >
-                                  {resyncStatus[account.id] === "syncing" && "Resyncing..."}
-                                  {resyncStatus[account.id] === "done" && "Done!"}
-                                  {resyncStatus[account.id] === "error" && "Failed"}
-                                  {(!resyncStatus[account.id] || resyncStatus[account.id] === "idle") && "Resync"}
-                                </button>
+                                {/* POP mail is only here, so there is nothing to fetch it again from */}
+                                {account.provider !== "pop3" && (
+                                  <button
+                                    onClick={() => handleResyncAccount(account.id)}
+                                    disabled={resyncStatus[account.id] === "syncing"}
+                                    className="text-xs text-accent hover:text-accent-hover transition-colors disabled:opacity-50"
+                                  >
+                                    {resyncStatus[account.id] === "syncing" && "Resyncing..."}
+                                    {resyncStatus[account.id] === "done" && "Done!"}
+                                    {resyncStatus[account.id] === "error" && "Failed"}
+                                    {(!resyncStatus[account.id] || resyncStatus[account.id] === "idle") && "Resync"}
+                                  </button>
+                                )}
                                 <button
                                   onClick={() => handleRemoveAccount(account.id)}
                                   className="text-xs text-danger hover:text-danger/80 transition-colors"
@@ -899,6 +901,8 @@ export function SettingsPage() {
                                   Remove
                                 </button>
                               </div>
+                            </div>
+                            {account.provider === "pop3" && <PopServerSettings accountId={account.id} />}
                             </div>
                           );
                         })}

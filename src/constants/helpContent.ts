@@ -185,7 +185,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         title: "POP account setup",
         summary: "Download mail to this PC and keep it in a data file.",
         description:
-          "Choose 'IMAP or POP' when adding an account, then set the account type to POP3 on the Incoming step. POP mail is downloaded to this PC, so a POP account needs a data file: make a new one, or pick one you already have. Choose whether to keep a copy on the server, delete it once downloaded, or delete it after 14 or 30 days. Folders, rules, drafts and sent mail are kept on this PC.",
+          "Choose 'IMAP or POP' when adding an account, then set the account type to POP3 on the Incoming step. POP mail is downloaded to this PC, so a POP account needs a data file: make a new one, or pick one you already have. As in Outlook, you choose whether to leave a copy of messages on the server, whether to remove it after a number of days, and whether deleting from Trash removes it from the server too. Change these later under Settings, Accounts. Folders, rules, drafts and sent mail are kept on this PC.",
         tips: [
           { text: "The usual ports are 995 with SSL/TLS, or 110 without." },
           { text: "POP signs in with a password; some providers require an app password." },

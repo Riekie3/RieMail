@@ -39,6 +39,7 @@ export interface DbAccount {
   accept_invalid_certs: number;
   /** POP only: null keeps mail on the server, 0 removes it once downloaded. */
   pop_delete_after_days?: number | null;
+  pop_delete_on_remove?: number;
 }
 
 async function decryptAccountTokens(account: DbAccount): Promise<DbAccount> {
@@ -243,11 +244,15 @@ export async function insertImapAccount(account: {
 }
 
 /** Turn a server account into a POP one. Its imap_* columns name the incoming server. */
-export async function setPopAccount(id: string, deleteAfterDays: number | null): Promise<void> {
+export async function setPopAccount(
+  id: string,
+  deleteAfterDays: number | null,
+  deleteOnRemove = false,
+): Promise<void> {
   const db = await getDb();
   await db.execute(
-    "UPDATE accounts SET provider = 'pop3', pop_delete_after_days = $1 WHERE id = $2",
-    [deleteAfterDays, id],
+    "UPDATE accounts SET provider = 'pop3', pop_delete_after_days = $1, pop_delete_on_remove = $2 WHERE id = $3",
+    [deleteAfterDays, deleteOnRemove ? 1 : 0, id],
   );
 }
 

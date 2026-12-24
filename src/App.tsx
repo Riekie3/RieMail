@@ -73,6 +73,7 @@ import { OfflineBanner } from "./components/ui/OfflineBanner";
 import { UpdateToast } from "./components/ui/UpdateToast";
 import { ErrorBoundary } from "./components/ui/ErrorBoundary";
 import { formatSyncError } from "./utils/networkErrors";
+import { SyncStatusBar, type SyncStatus } from "./components/ui/SyncStatusBar";
 import { getThemeById, COLOR_THEMES } from "./constants/themes";
 import type { ColorThemeId } from "./constants/themes";
 import { router } from "./router";
@@ -104,7 +105,8 @@ export default function App() {
   const sidebarCollapsed = useUIStore((s) => s.sidebarCollapsed);
   const [showAddAccount, setShowAddAccount] = useState(false);
   const [initialized, setInitialized] = useState(false);
-  const [syncStatus, setSyncStatus] = useState<string | null>(null);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
+  const syncStatusTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [showShortcutsHelp, setShowShortcutsHelp] = useState(false);
   const [showAskInbox, setShowAskInbox] = useState(false);
@@ -388,23 +390,25 @@ export default function App() {
   const backfillDoneRef = useRef(false);
   useEffect(() => {
     const unsub = onSyncStatus((accountId, status, progress, error) => {
+      // A line left over from the account before must not clear this one
+      clearTimeout(syncStatusTimer.current);
+      const email = useAccountStore.getState().accounts.find((a) => a.id === accountId)?.email;
+      const prefix = email ? `${email}: ` : "";
       if (status === "syncing") {
-        if (progress) {
-          if (progress.phase === "messages") {
-            setSyncStatus(
-              `Syncing: ${progress.current}/${progress.total} messages`,
-            );
-          } else if (progress.phase === "labels") {
-            setSyncStatus("Syncing labels...");
-          } else if (progress.phase === "threads") {
-            setSyncStatus(`Building threads... (${progress.current}/${progress.total})`);
-          }
+        const count = progress && { current: progress.current, total: progress.total };
+        const of = count && `${count.current.toLocaleString()} of ${count.total.toLocaleString()}`;
+        if (progress?.phase === "messages") {
+          setSyncStatus({ message: `${prefix}downloading ${of} messages`, ...count });
+        } else if (progress?.phase === "labels") {
+          setSyncStatus({ message: `${prefix}reading folders...` });
+        } else if (progress?.phase === "threads") {
+          setSyncStatus({ message: `${prefix}sorting conversations, ${of}`, ...count });
         } else {
-          setSyncStatus("Syncing...");
+          setSyncStatus({ message: `${prefix}checking for mail...` });
         }
       } else if (status === "done") {
-        setSyncStatus("Sync complete");
-        setTimeout(() => setSyncStatus(null), 2_000);
+        setSyncStatus({ message: `${prefix}sync complete` });
+        syncStatusTimer.current = setTimeout(() => setSyncStatus(null), 2_000);
         window.dispatchEvent(new Event("riemail-sync-done"));
         updateBadgeCount();
 
@@ -416,11 +420,12 @@ export default function App() {
             .catch((err) => console.error("Backfill error:", err));
         }
       } else if (status === "error") {
-        setSyncStatus(error ? `Sync failed: ${formatSyncError(error)}` : "Sync failed");
+        const reason = error ? `: ${formatSyncError(error)}` : "";
+        setSyncStatus({ message: `${prefix}sync failed${reason}`, failed: true });
         // Still dispatch sync-done so the UI refreshes with any partially stored data
         window.dispatchEvent(new Event("riemail-sync-done"));
         // Auto-clear the error after 8 seconds
-        setTimeout(() => setSyncStatus(null), 8_000);
+        syncStatusTimer.current = setTimeout(() => setSyncStatus(null), 8_000);
       }
     });
     return unsub;
@@ -568,15 +573,7 @@ export default function App() {
       </div>
 
       {/* Sync status bar */}
-      {syncStatus && (
-        <div
-          className={`fixed bottom-0 left-0 right-0 glass-panel text-white text-xs px-4 py-1.5 text-center z-40 animate-[slideUp_200ms_ease-out,fadeIn_200ms_ease-out] ${
-            syncStatus.startsWith("Sync failed") ? "bg-danger/90" : "bg-accent/90"
-          }`}
-        >
-          {syncStatus}
-        </div>
-      )}
+      {syncStatus && <SyncStatusBar status={syncStatus} />}
 
       {showAddAccount && (
         <AddAccount

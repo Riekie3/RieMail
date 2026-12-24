@@ -16,7 +16,7 @@ CREATE TABLE accounts (
         is_active INTEGER DEFAULT 1,
         created_at INTEGER DEFAULT (unixepoch()),
         updated_at INTEGER DEFAULT (unixepoch())
-      , provider TEXT DEFAULT 'gmail_api', imap_host TEXT, imap_port INTEGER, imap_security TEXT, smtp_host TEXT, smtp_port INTEGER, smtp_security TEXT, auth_method TEXT DEFAULT 'oauth', imap_password TEXT, oauth_provider TEXT, oauth_client_id TEXT, oauth_client_secret TEXT, imap_username TEXT, caldav_url TEXT, caldav_username TEXT, caldav_password TEXT, caldav_principal_url TEXT, caldav_home_url TEXT, calendar_provider TEXT, accept_invalid_certs INTEGER DEFAULT 0, smtp_password TEXT, data_file_id TEXT, pop_delete_after_days INTEGER);
+      , provider TEXT DEFAULT 'gmail_api', imap_host TEXT, imap_port INTEGER, imap_security TEXT, smtp_host TEXT, smtp_port INTEGER, smtp_security TEXT, auth_method TEXT DEFAULT 'oauth', imap_password TEXT, oauth_provider TEXT, oauth_client_id TEXT, oauth_client_secret TEXT, imap_username TEXT, caldav_url TEXT, caldav_username TEXT, caldav_password TEXT, caldav_principal_url TEXT, caldav_home_url TEXT, calendar_provider TEXT, accept_invalid_certs INTEGER DEFAULT 0, smtp_password TEXT, data_file_id TEXT, pop_delete_after_days INTEGER, pop_delete_on_remove INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE labels (
         id TEXT NOT NULL,
         account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -414,7 +414,7 @@ CREATE TABLE pop3_uidls (
         uidl TEXT NOT NULL,
         message_id TEXT NOT NULL,
         downloaded_at INTEGER NOT NULL,
-        deleted_from_server INTEGER NOT NULL DEFAULT 0,
+        deleted_from_server INTEGER NOT NULL DEFAULT 0, delete_requested INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (account_id, uidl)
       );
 CREATE TABLE data_file_changes (

@@ -413,6 +413,8 @@ async function threadMessageIds(
       chosen = only([action.isSpam ? "INBOX" : await special("\\Junk", "Junk")]);
       break;
     case "permanentDelete":
+      // A POP conversation is here as a whole, and goes as a whole
+      if (isLocalAccount(accountId)) break;
       // Never destroy mail that is still filed somewhere else
       chosen = only([await special("\\Trash", "Trash"), await special("\\Junk", "Junk")]);
       break;

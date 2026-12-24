@@ -57,6 +57,7 @@ const ACCOUNT_SETTINGS: &[&str] = &[
     "oauth_client_id",
     "accept_invalid_certs",
     "pop_delete_after_days",
+    "pop_delete_on_remove",
 ];
 
 /// Describe files on this PC, and mean nothing on another.

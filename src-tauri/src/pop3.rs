@@ -10,6 +10,7 @@ use std::time::Duration;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
 use serde::Serialize;
+use tauri::Emitter;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 
@@ -184,8 +185,14 @@ pub struct Downloaded {
     pub problems: Vec<String>,
 }
 
-/// Download up to `limit` messages whose unique ID is not in `known`.
-pub async fn download(config: &ImapConfig, known: &HashSet<String>, limit: usize) -> Result<Downloaded, String> {
+/// Download up to `limit` messages whose unique ID is not in `known`. `progress`
+/// hears how many of the new messages are done, and how many there are.
+pub async fn download(
+    config: &ImapConfig,
+    known: &HashSet<String>,
+    limit: usize,
+    progress: impl Fn(usize, usize) + Send,
+) -> Result<Downloaded, String> {
     let mut session = connect(config).await?;
     let listed = session.listing("UIDL").await?;
     let sizes: std::collections::HashMap<u32, usize> = session
@@ -210,6 +217,7 @@ pub async fn download(config: &ImapConfig, known: &HashSet<String>, limit: usize
 
     let mut bytes = 0;
     let mut taken = 0;
+    progress(0, wanted.len());
     for (number, uidl) in &wanted {
         if taken >= limit || bytes >= MAX_BATCH_BYTES {
             break;
@@ -235,6 +243,7 @@ pub async fn download(config: &ImapConfig, known: &HashSet<String>, limit: usize
             Err(e) => return Err(e),
         }
         taken += 1;
+        progress(taken, wanted.len());
     }
     result.remaining = wanted.len() - taken;
     let _ = session.quit().await;
@@ -308,7 +317,14 @@ pub async fn pop3_fetch(
         return Err(format!("The data file {data_file} cannot be found."));
     }
     let known: HashSet<String> = known_uidls.into_iter().collect();
-    let downloaded = download(&config, &known, limit.clamp(1, 100)).await?;
+    let app_events = app.clone();
+    let account = account_id.clone();
+    let downloaded = download(&config, &known, limit.clamp(1, 100), move |done, total| {
+        let state = serde_json::json!({ "accountId": account, "done": done, "total": total });
+        // Only for the status bar: a download does not fail for want of it
+        let _ = app_events.emit("pop3-progress", state);
+    })
+    .await?;
 
     let mut problems = downloaded.problems;
     let mut messages = Vec::new();
@@ -438,7 +454,13 @@ mod tests {
     async fn downloads_only_new_mail_in_batches() {
         let (config, mut commands) = server(MAIL).await;
 
-        let got = download(&config, &HashSet::from(["a1".to_string()]), 1).await.unwrap();
+        let seen = std::sync::Mutex::new(Vec::new());
+        let got = download(&config, &HashSet::from(["a1".to_string()]), 1, |done, total| {
+            seen.lock().unwrap().push((done, total))
+        })
+        .await
+        .unwrap();
+        assert_eq!(*seen.lock().unwrap(), [(0, 2), (1, 2)]);
 
         assert_eq!(got.messages.len(), 1);
         assert_eq!(got.messages[0].0, "b2");
@@ -465,11 +487,11 @@ mod tests {
     async fn refuses_a_wrong_password_and_line_breaks() {
         let (mut config, mut commands) = server(MAIL).await;
         config.password = "wrong".into();
-        assert!(download(&config, &HashSet::new(), 10).await.unwrap_err().contains("wrong password"));
+        assert!(download(&config, &HashSet::new(), 10, |_, _| {}).await.unwrap_err().contains("wrong password"));
 
         drain(&mut commands);
         config.password = "right\r\nDELE 1".into();
-        assert!(download(&config, &HashSet::new(), 10).await.unwrap_err().contains("line break"));
+        assert!(download(&config, &HashSet::new(), 10, |_, _| {}).await.unwrap_err().contains("line break"));
         assert!(drain(&mut commands).is_empty());
     }
 
