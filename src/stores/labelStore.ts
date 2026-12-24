@@ -42,7 +42,8 @@ interface LabelState {
   isLoading: boolean;
   loadLabels: (accountId: string) => Promise<void>;
   clearLabels: () => void;
-  createLabel: (accountId: string, name: string, color?: { textColor: string; backgroundColor: string }) => Promise<void>;
+  /** Returns the new label's ID. */
+  createLabel: (accountId: string, name: string, color?: { textColor: string; backgroundColor: string }) => Promise<string>;
   updateLabel: (accountId: string, labelId: string, updates: { name?: string; color?: { textColor: string; backgroundColor: string } | null }) => Promise<void>;
   deleteLabel: (accountId: string, labelId: string) => Promise<void>;
   reorderLabels: (accountId: string, labelIds: string[]) => Promise<void>;
@@ -94,7 +95,7 @@ export const useLabelStore = create<LabelState>((set, get) => ({
         imapFolderPath: `${LOCAL_FOLDER_PREFIX}${id}`,
       });
       await get().loadLabels(accountId);
-      return;
+      return id;
     }
     const client = await getGmailClient(accountId);
     const gmailLabel = await client.createLabel(name, color);
@@ -107,6 +108,7 @@ export const useLabelStore = create<LabelState>((set, get) => ({
       colorFg: gmailLabel.color?.textColor ?? null,
     });
     await get().loadLabels(accountId);
+    return gmailLabel.id;
   },
 
   updateLabel: async (accountId: string, labelId: string, updates: { name?: string; color?: { textColor: string; backgroundColor: string } | null }) => {

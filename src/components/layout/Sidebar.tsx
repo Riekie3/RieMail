@@ -11,6 +11,7 @@ import { useLabelStore, type Label } from "@/stores/labelStore";
 import { useContextMenuStore } from "@/stores/contextMenuStore";
 import { useSmartFolderStore } from "@/stores/smartFolderStore";
 import { useActiveLabel, useActiveCategory } from "@/hooks/useRouteNavigation";
+import { useUnreadCounts, COUNTS_CHANGED_EVENT } from "@/hooks/useUnreadCounts";
 import { navigateToLabel } from "@/router/navigate";
 import {
   Inbox,
@@ -66,6 +67,29 @@ export const ALL_NAV_ITEMS: { id: string; label: string; icon: LucideIcon }[] = 
   { id: "labels", label: "Labels", icon: Tag },
 ];
 
+/** The label each mail folder in the sidebar lists. */
+const FOLDER_LABELS: Record<string, string> = {
+  inbox: "INBOX",
+  starred: "STARRED",
+  snoozed: "SNOOZED",
+  sent: "SENT",
+  drafts: "DRAFT",
+  trash: "TRASH",
+  spam: "SPAM",
+};
+
+function CountBadge({ count }: { count: number }) {
+  if (count <= 0) return null;
+  return (
+    <span
+      aria-label={`${count} unread`}
+      className="text-[0.625rem] font-medium bg-accent/15 text-accent px-1.5 rounded-full leading-normal tabular-nums"
+    >
+      {count.toLocaleString()}
+    </span>
+  );
+}
+
 const CATEGORY_ITEMS: { id: string; label: string; icon: LucideIcon }[] = [
   { id: "Primary", label: "Primary", icon: Inbox },
   { id: "Updates", label: "Updates", icon: Bell },
@@ -116,6 +140,7 @@ function DroppableNavItem({
 
 function DroppableLabelItem({
   label,
+  count,
   isActive,
   collapsed,
   onClick,
@@ -123,6 +148,7 @@ function DroppableLabelItem({
   onEditClick,
 }: {
   label: Label;
+  count: number;
   isActive: boolean;
   collapsed: boolean;
   onClick: () => void;
@@ -137,7 +163,7 @@ function DroppableLabelItem({
       ref={setNodeRef}
       onClick={onClick}
       onContextMenu={onContextMenu}
-      title={collapsed ? label.name : undefined}
+      title={collapsed ? (count > 0 ? `${label.name} (${count} unread)` : label.name) : undefined}
       className={`group flex items-center w-full py-2 text-sm transition-colors ${
         collapsed ? "justify-center px-0" : "gap-3 px-3 text-left"
       } ${
@@ -173,6 +199,7 @@ function DroppableLabelItem({
             <Tag size={14} className="shrink-0" />
           )}
           <span className="flex-1 truncate">{label.name}</span>
+          <CountBadge count={count} />
           <span
             role="button"
             tabIndex={0}
@@ -216,6 +243,7 @@ export function Sidebar({ collapsed, onAddAccount }: SidebarProps) {
   const activeCategory = useActiveCategory();
   const openComposer = useComposerStore((s) => s.openComposer);
   const activeAccountId = useAccountStore((s) => s.activeAccountId);
+  const unread = useUnreadCounts(activeAccountId);
   const labels = useLabelStore((s) => s.labels);
   const loadLabels = useLabelStore((s) => s.loadLabels);
   const deleteLabel = useLabelStore((s) => s.deleteLabel);
@@ -293,9 +321,14 @@ export function Sidebar({ collapsed, onAddAccount }: SidebarProps) {
         useUIStore.getState().setSyncingFolder(null);
       }, 500);
     };
+    const recount = () => {
+      if (activeAccountId) refreshSmartFolderCounts(activeAccountId);
+    };
     window.addEventListener("riemail-sync-done", handler);
+    window.addEventListener(COUNTS_CHANGED_EVENT, recount);
     return () => {
       window.removeEventListener("riemail-sync-done", handler);
+      window.removeEventListener(COUNTS_CHANGED_EVENT, recount);
       if (timer) clearTimeout(timer);
     };
   }, [activeAccountId, loadLabels, refreshSmartFolderCounts]);
@@ -364,6 +397,8 @@ export function Sidebar({ collapsed, onAddAccount }: SidebarProps) {
         {visibleNavItems.map((item) => {
           const Icon = item.icon;
           const isInbox = item.id === "inbox";
+          const folderLabel = FOLDER_LABELS[item.id];
+          const count = item.id === "all" ? unread.all : folderLabel ? unread.labels[folderLabel] ?? 0 : 0;
           return (
             <div key={item.id}>
               <DroppableNavItem
@@ -378,7 +413,7 @@ export function Sidebar({ collapsed, onAddAccount }: SidebarProps) {
                   }
                 }}
                 onContextMenu={(e) => handleNavContextMenu(e, item.id)}
-                title={collapsed ? item.label : undefined}
+                title={collapsed ? (count > 0 ? `${item.label} (${count} unread)` : item.label) : undefined}
               >
                 {() => (
                   <>
@@ -390,6 +425,7 @@ export function Sidebar({ collapsed, onAddAccount }: SidebarProps) {
                     {!collapsed && (
                       <span className="flex-1 truncate">{item.label}</span>
                     )}
+                    {!collapsed && <CountBadge count={count} />}
                     {item.id === "tasks" && taskIncompleteCount > 0 && !collapsed && (
                       <span className="text-[0.625rem] bg-accent/15 text-accent px-1.5 rounded-full leading-normal">
                         {taskIncompleteCount}
@@ -443,6 +479,7 @@ export function Sidebar({ collapsed, onAddAccount }: SidebarProps) {
                       >
                         <CatIcon size={14} className="shrink-0" />
                         <span className="flex-1 truncate">{cat.label}</span>
+                        <CountBadge count={unread.categories[cat.id] ?? 0} />
                       </button>
                     );
                   })}
@@ -529,6 +566,7 @@ export function Sidebar({ collapsed, onAddAccount }: SidebarProps) {
               <div key={label.id}>
                 <DroppableLabelItem
                   label={label}
+                  count={unread.labels[label.id] ?? 0}
                   isActive={activeLabel === label.id}
                   collapsed={collapsed}
                   onClick={() => navigateToLabel(label.id)}
@@ -553,6 +591,7 @@ export function Sidebar({ collapsed, onAddAccount }: SidebarProps) {
                     <div key={label.id}>
                       <DroppableLabelItem
                         label={label}
+                        count={unread.labels[label.id] ?? 0}
                         isActive={activeLabel === label.id}
                         collapsed={collapsed}
                         onClick={() => navigateToLabel(label.id)}

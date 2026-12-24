@@ -207,6 +207,32 @@ export async function getUnreadInboxCount(): Promise<number> {
   return rows[0]?.count ?? 0;
 }
 
+export interface UnreadCounts {
+  /** Unread conversations per label ID. */
+  labels: Record<string, number>;
+  /** Unread conversations in the whole account, as All Mail lists them. */
+  all: number;
+}
+
+export async function getUnreadCounts(accountId: string): Promise<UnreadCounts> {
+  const db = await getDb();
+  const rows = await db.select<{ label_id: string; count: number }[]>(
+    `SELECT tl.label_id, COUNT(*) as count FROM threads t
+     INNER JOIN thread_labels tl ON tl.account_id = t.account_id AND tl.thread_id = t.id
+     WHERE t.account_id = $1 AND t.is_read = 0
+     GROUP BY tl.label_id`,
+    [accountId],
+  );
+  const total = await db.select<{ count: number }[]>(
+    "SELECT COUNT(*) as count FROM threads WHERE account_id = $1 AND is_read = 0",
+    [accountId],
+  );
+  return {
+    labels: Object.fromEntries(rows.map((r) => [r.label_id, r.count])),
+    all: total[0]?.count ?? 0,
+  };
+}
+
 export async function deleteThread(
   accountId: string,
   threadId: string,

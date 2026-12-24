@@ -27,6 +27,8 @@ async function addMessage(id: string, folder: string): Promise<void> {
 
 describe("actions on a conversation", () => {
   beforeEach(async () => {
+    // Actions tell the window that the unread counts changed
+    vi.stubGlobal("window", new EventTarget());
     vi.clearAllMocks();
     db = createSqliteDatabase();
     await runMigrations();

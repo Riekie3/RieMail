@@ -164,6 +164,29 @@ export function shouldNotifyForMessage(
   return allowedCategories.has(category);
 }
 
+export interface RuleAlert {
+  rule: string;
+  from: string;
+  subject: string;
+  threadId: string;
+}
+
+/** The alert a mail rule asks for. */
+export function notifyRuleMatches(matches: RuleAlert[], accountId: string): void {
+  const first = matches[0];
+  if (!notificationsEnabled || !first) return;
+  const ctx = { threadId: first.threadId, accountId, subject: first.subject };
+  lastNotificationContext = ctx;
+  recentContexts.set(first.threadId, ctx);
+  sendNotification({
+    title: matches.length === 1 ? `Rule: ${first.rule}` : "RieMail",
+    body: matches.length === 1
+      ? `${first.from}: ${first.subject || "(No subject)"}`
+      : `${matches.length} messages matched your rules`,
+    actionTypeId: "email",
+  });
+}
+
 /**
  * Show a notification for a follow-up reminder that fired.
  */

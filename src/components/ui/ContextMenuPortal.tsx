@@ -38,7 +38,12 @@ import {
   Zap,
   Code,
   RefreshCw,
+  Filter,
 } from "lucide-react";
+import { RuleDialog } from "../rules/RuleDialog";
+import { useRuleDialogStore } from "@/stores/ruleDialogStore";
+import { ruleSourceFrom, type RuleSource } from "@/services/filters/ruleText";
+import { navigateToSettings } from "@/router/navigate";
 import { triggerSync } from "@/services/gmail/syncManager";
 import { useUIStore } from "@/stores/uiStore";
 import { setThreadCategory, ALL_CATEGORIES } from "@/services/db/threadCategories";
@@ -57,6 +62,15 @@ function buildForwardQuote(msg: { from_name: string | null; from_address: string
 }
 
 export function ContextMenuPortal() {
+  return (
+    <>
+      <Menus />
+      <RuleDialog />
+    </>
+  );
+}
+
+function Menus() {
   const menuType = useContextMenuStore((s) => s.menuType);
   const position = useContextMenuStore((s) => s.position);
   const data = useContextMenuStore((s) => s.data);
@@ -218,6 +232,15 @@ function ThreadMenu({
       // quick_steps table may not exist yet before migration
     });
   }, [activeAccountId]);
+
+  const [ruleSource, setRuleSource] = useState<RuleSource | null>(null);
+  useEffect(() => {
+    if (!activeAccountId) return;
+    const me = useAccountStore.getState().accounts.find((a) => a.id === activeAccountId)?.email ?? "";
+    getMessagesForThread(activeAccountId, threadId)
+      .then((messages) => setRuleSource(ruleSourceFrom(messages, me)))
+      .catch((err) => console.error("Failed to read the message for rules:", err));
+  }, [activeAccountId, threadId]);
 
   // Determine target threads: if right-clicked thread is in multi-select, use all selected; otherwise just this one
   const isInMultiSelect = selectedThreadIds.has(threadId);
@@ -431,6 +454,28 @@ function ThreadMenu({
     };
   });
 
+  const openRule = useRuleDialogStore.getState().open;
+  const alwaysMove = (field: "from" | "sentTo", value: string, label: string): ContextMenuItem => ({
+    id: `rule-${field}-${value}`,
+    label: `Always move messages ${field === "from" ? "from" : "to"}: ${label}`,
+    action: () => openRule({ accountId: activeAccountId, kind: "move", field, value, label }),
+  });
+  const ruleItems: ContextMenuItem[] = [
+    ...(ruleSource?.senderAddress
+      ? [alwaysMove("from", ruleSource.senderAddress, ruleSource.senderName)]
+      : []),
+    ...(ruleSource?.recipients.map((r) => alwaysMove("sentTo", r, r)) ?? []),
+    { id: "sep-rules", label: "", separator: true },
+    {
+      id: "create-rule",
+      label: "Create Rule…",
+      icon: Filter,
+      disabled: !ruleSource,
+      action: () => { if (ruleSource) openRule({ accountId: activeAccountId, kind: "create", source: ruleSource }); },
+    },
+    { id: "manage-rules", label: "Manage Rules…", action: () => navigateToSettings("mail-rules") },
+  ];
+
   const items: ContextMenuItem[] = [
     {
       id: "reply",
@@ -523,6 +568,7 @@ function ThreadMenu({
           children: labelItems,
         }]
       : []),
+    { id: "rules", label: "Rules", icon: Filter, children: ruleItems },
     {
       id: "move-to-folder",
       label: "Move to Folder",
@@ -706,6 +752,22 @@ function MessageMenu({
     },
     ...(accountId
       ? [
+          {
+            id: "create-rule",
+            label: "Create Rule…",
+            icon: Filter,
+            action: () => {
+              const me = useAccountStore.getState().accounts.find((a) => a.id === accountId)?.email ?? "";
+              const source = ruleSourceFrom([{
+                from_name: fromName,
+                from_address: fromAddress,
+                to_addresses: toAddresses,
+                cc_addresses: ccAddresses,
+                subject,
+              }], me);
+              if (source) useRuleDialogStore.getState().open({ accountId, kind: "create", source });
+            },
+          },
           { id: "sep-2", label: "", separator: true },
           {
             id: "view-source",

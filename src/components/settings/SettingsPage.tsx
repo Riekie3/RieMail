@@ -794,9 +794,9 @@ export function SettingsPage() {
                     <LabelEditor />
                   </Section>
 
-                  <Section title="Filters">
+                  <Section title="Rules">
                     <p className="text-xs text-text-tertiary mb-3">
-                      Filters automatically apply actions to new incoming emails during sync.
+                      Rules act on new mail as it arrives, from the top of the list down.
                     </p>
                     <FilterEditor />
                   </Section>

@@ -11,6 +11,7 @@ import { getDb } from "@/services/db/connection";
 import { getMessageRefsForThread, type MessageRef } from "@/services/db/messages";
 import { findSpecialFolder } from "@/services/imap/messageHelper";
 import { navigateToThread, getSelectedThreadId } from "@/router/navigate";
+import { COUNTS_CHANGED_EVENT } from "@/hooks/useUnreadCounts";
 
 // ---------------------------------------------------------------------------
 // Action types
@@ -181,13 +182,11 @@ async function applyLocalDbUpdate(
         "UPDATE threads SET is_read = $1 WHERE account_id = $2 AND id = $3",
         [action.read ? 1 : 0, accountId, action.threadId],
       );
-      // No server copy will correct the messages later
-      if (isLocalAccount(accountId)) {
-        await db.execute(
-          "UPDATE messages SET is_read = $1 WHERE account_id = $2 AND thread_id = $3",
-          [action.read ? 1 : 0, accountId, action.threadId],
-        );
-      }
+      // "is:unread" searches read the messages, and no sync brings their flags up to date
+      await db.execute(
+        "UPDATE messages SET is_read = $1 WHERE account_id = $2 AND thread_id = $3",
+        [action.read ? 1 : 0, accountId, action.threadId],
+      );
       break;
     case "star":
       await db.execute(
@@ -443,6 +442,10 @@ export async function executeEmailAction(
     await applyLocalDbUpdate(accountId, action);
   } catch (err) {
     console.warn("Local DB update failed:", err);
+  }
+  if ("threadId" in action && action.type !== "sendMessage" && action.type !== "createDraft"
+    && action.type !== "updateDraft") {
+    window.dispatchEvent(new Event(COUNTS_CHANGED_EVENT));
   }
 
   // 3. If offline, queue. What needs no server is done either way.

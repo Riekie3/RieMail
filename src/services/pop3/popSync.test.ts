@@ -8,6 +8,7 @@ import {
   trashThread, archiveThread, moveThreadToLabel, markThreadRead, permanentDeleteThread,
 } from "../emailActions";
 import { resyncAccount } from "../gmail/syncManager";
+import { getUnreadCounts } from "../db/threads";
 import { useAccountStore } from "@/stores/accountStore";
 import { useUIStore } from "@/stores/uiStore";
 import { createSqliteDatabase } from "@/test/sqliteDatabase";
@@ -201,6 +202,19 @@ describe("a POP account", () => {
     await syncPopAccount("acc");
 
     expect(deleted).toEqual(["1"]);
+  });
+
+  it("counts unread conversations, one fewer once one is opened", async () => {
+    server = [mail("1"), mail("2")];
+    await syncPopAccount("acc");
+    expect(await getUnreadCounts("acc")).toEqual({ labels: { INBOX: 2, UNREAD: 2 }, all: 2 });
+    const changed = vi.fn();
+    window.addEventListener("riemail-counts-changed", changed);
+
+    await markThreadRead("acc", await threadOf("pop-acc-1"), [], true);
+
+    expect(await getUnreadCounts("acc")).toMatchObject({ labels: { INBOX: 1 }, all: 1 });
+    expect(changed).toHaveBeenCalled();
   });
 
   it("counts the download across batches", async () => {

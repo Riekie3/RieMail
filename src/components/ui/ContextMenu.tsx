@@ -313,11 +313,14 @@ function Submenu({
       ref={submenuRef}
       role="menu"
       data-submenu-portal
-      className="fixed z-[101] bg-bg-primary border border-border-primary rounded-md shadow-lg py-1 min-w-[180px]"
+      className="fixed z-[101] bg-bg-primary border border-border-primary rounded-md shadow-lg py-1 min-w-[180px] max-w-[420px]"
       style={{ left: position.left, top: position.top }}
       onMouseEnter={onMouseEnter}
     >
       {items.map((item) => {
+        if (item.separator) {
+          return <div key={item.id} role="separator" className="my-1 border-t border-border-secondary" />;
+        }
         const Icon = item.icon;
         return (
           <button

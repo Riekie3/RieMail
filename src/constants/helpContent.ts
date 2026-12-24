@@ -579,16 +579,16 @@ export const HELP_CATEGORIES: HelpCategory[] = [
       {
         id: "filters",
         icon: Filter,
-        title: "Filters & rules",
-        summary: "Auto-sort incoming email by sender, subject, or content.",
+        title: "Rules",
+        summary: "Move, mark or alert on new mail, made from the right-click menu or in Settings.",
         description:
-          "Create filter rules that automatically process incoming email. Set criteria (match by sender address, subject line, or message content) and assign actions (apply a label, archive, move to trash, star, or mark as read). Criteria use case-insensitive substring matching with AND logic — all criteria must match. When multiple filters match the same message, their actions are merged together. Filters run automatically on every new message during sync.",
+          "Right-click a conversation and choose Rules. \"Always move messages from…\" (or to…) asks only for a folder. \"Create Rule…\" offers the sender, subject and recipient of that message, with an alert, a sound or a folder. \"Advanced Options\" opens a wizard with more conditions, actions and exceptions. All ticked conditions must match, a message matching any exception is left alone, and words separated by semicolons are alternatives. Rules run on new mail from the top of the list down; matching rules are combined, and the first one decides the folder.",
         tips: [
-          { text: "Create filters in Settings > Mail Rules." },
-          { text: "Criteria: match by From, Subject, or Content (AND logic)." },
-          { text: "Actions: apply label, archive, trash, star, mark as read." },
-          { text: "Multiple matching filters merge their actions." },
-          { text: "Filters run on every new message during background sync." },
+          { text: "Right-click a conversation > Rules > Create Rule." },
+          { text: "Tick \"Also apply it to mail already in the Inbox\" to tidy what is there now." },
+          { text: "\"Stop processing more rules\" keeps later rules from touching a message." },
+          { text: "Alerts need notifications to be on." },
+          { text: "Edit or delete rules in Settings > Mail Rules." },
         ],
         relatedSettingsTab: "mail-rules",
       },
@@ -1354,8 +1354,8 @@ export const CONTEXTUAL_TIPS: Record<string, ContextualTip> = {
     helpTopic: "search-navigation",
   },
   "filters": {
-    title: "Automatic filters",
-    body: "Filters run on every new message during sync. Criteria use AND logic, and when multiple filters match, their actions are merged.",
+    title: "Rules",
+    body: "Rules run on new mail as it arrives. All ticked conditions must match, and matching rules are combined from the top of the list down.",
     helpTopic: "organization",
   },
   "smart-labels": {

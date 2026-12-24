@@ -1,12 +1,40 @@
 // Modified for RieMail by Rie Sources. See NOTICE.
 import { getDb, buildDynamicUpdate, boolToInt } from "./connection";
 
-export interface FilterCriteria {
+/** Text conditions take alternatives separated by ";". */
+export interface FilterConditions {
   from?: string;
+  /** To line only. `sentTo` covers Cc as well. */
   to?: string;
   subject?: string;
   body?: string;
   hasAttachment?: boolean;
+  sentTo?: string;
+  subjectOrBody?: string;
+  senderAddress?: string;
+  recipientAddress?: string;
+  onlyToMe?: boolean;
+  nameInTo?: boolean;
+  nameInCc?: boolean;
+  nameInToOrCc?: boolean;
+  nameNotInTo?: boolean;
+  invitation?: boolean;
+  largerThanKb?: number;
+  smallerThanKb?: number;
+  /** Dates as YYYY-MM-DD, both days included. */
+  receivedAfter?: string;
+  receivedBefore?: string;
+}
+
+export interface FilterCriteria extends FilterConditions {
+  /** A message matching any of these is left alone. */
+  except?: FilterConditions;
+}
+
+/** A built-in sound by name, or a file kept with the rule as base64. */
+export interface RuleSound {
+  name: string;
+  data?: string;
 }
 
 export interface FilterActions {
@@ -17,6 +45,12 @@ export interface FilterActions {
   star?: boolean;
   markRead?: boolean;
   trash?: boolean;
+  category?: string;
+  /** Show a notification naming the rule. */
+  alert?: boolean;
+  sound?: RuleSound;
+  /** No rule further down the list applies to the message. */
+  stop?: boolean;
 }
 
 export interface DbFilterRule {

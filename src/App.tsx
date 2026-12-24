@@ -46,6 +46,7 @@ import {
 } from "./services/globalShortcut";
 import { initDeepLinkHandler } from "./services/deepLinkHandler";
 import { updateBadgeCount } from "./services/badgeManager";
+import { COUNTS_CHANGED_EVENT } from "./hooks/useUnreadCounts";
 import {
   startQueueProcessor,
   stopQueueProcessor,
@@ -384,6 +385,13 @@ export default function App() {
       deepLinkCleanupRef.current?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- store setters are stable references
+  }, []);
+
+  // The taskbar and tray count follows what is read here, not only what a sync brings
+  useEffect(() => {
+    const update = () => void updateBadgeCount();
+    window.addEventListener(COUNTS_CHANGED_EVENT, update);
+    return () => window.removeEventListener(COUNTS_CHANGED_EVENT, update);
   }, []);
 
   // Listen for sync status updates
