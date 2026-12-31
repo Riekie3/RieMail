@@ -3,13 +3,12 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { CSSTransition } from "react-transition-group";
 import {
   setUpdateCallback,
-  installUpdate,
+  openUpdatePage,
   getAvailableUpdate,
 } from "@/services/updateManager";
 
 export function UpdateToast() {
   const [version, setVersion] = useState<string | null>(null);
-  const [installing, setInstalling] = useState(false);
   const toastRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -21,13 +20,11 @@ export function UpdateToast() {
     return () => setUpdateCallback(null);
   }, []);
 
-  const handleInstall = useCallback(async () => {
-    setInstalling(true);
+  const handleDownload = useCallback(async () => {
     try {
-      await installUpdate();
+      await openUpdatePage();
     } catch (err) {
-      console.error("Update install failed:", err);
-      setInstalling(false);
+      console.error("Could not open the download page:", err);
     }
   }, []);
 
@@ -54,17 +51,15 @@ export function UpdateToast() {
           <div className="flex items-center gap-2">
             <button
               onClick={handleDismiss}
-              disabled={installing}
-              className="text-xs text-text-secondary hover:text-text-primary transition-colors disabled:opacity-50"
+              className="text-xs text-text-secondary hover:text-text-primary transition-colors"
             >
               Later
             </button>
             <button
-              onClick={handleInstall}
-              disabled={installing}
-              className="text-xs font-medium text-accent hover:text-accent-hover transition-colors disabled:opacity-50"
+              onClick={handleDownload}
+              className="text-xs font-medium text-accent hover:text-accent-hover transition-colors"
             >
-              {installing ? "Updating..." : "Update Now"}
+              Download
             </button>
           </div>
         </div>

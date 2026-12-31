@@ -1,95 +1,98 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+// Modified for RieMail by Rie Sources. See NOTICE.
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-// Mock Tauri plugins
-const mockCheck = vi.fn();
-const mockRelaunch = vi.fn();
+const mockOpenUrl = vi.fn();
+const mockFetch = vi.fn();
 
-vi.mock("@tauri-apps/plugin-updater", () => ({
-  check: (...args: unknown[]) => mockCheck(...args),
-}));
-
-vi.mock("@tauri-apps/plugin-process", () => ({
-  relaunch: (...args: unknown[]) => mockRelaunch(...args),
+vi.mock("@tauri-apps/api/app", () => ({ getVersion: () => Promise.resolve("1.2.0") }));
+vi.mock("@tauri-apps/plugin-opener", () => ({
+  openUrl: (url: string) => mockOpenUrl(url),
 }));
 
 import {
   checkForUpdateNow,
-  installUpdate,
+  openUpdatePage,
   getAvailableUpdate,
   setUpdateCallback,
+  startUpdateChecker,
+  isNewerVersion,
   _resetForTesting,
 } from "./updateManager";
 
+const PAGE = "https://github.com/Riekie3/RieMail/releases";
+
+function release(tag: string, url = `${PAGE}/tag/${tag}`, status = 200) {
+  mockFetch.mockResolvedValue({
+    ok: status === 200,
+    status,
+    json: () => Promise.resolve({ tag_name: tag, body: "Notes", html_url: url }),
+  });
+}
+
 beforeEach(() => {
   _resetForTesting();
-  mockCheck.mockReset();
-  mockRelaunch.mockReset();
+  mockOpenUrl.mockReset();
+  mockFetch.mockReset();
+  vi.stubGlobal("fetch", mockFetch);
+});
+
+afterEach(() => {
+  _resetForTesting();
+  vi.unstubAllGlobals();
+});
+
+describe("isNewerVersion", () => {
+  it("compares numbers, not text", () => {
+    expect(isNewerVersion("1.10.0", "1.9.0")).toBe(true);
+    expect(isNewerVersion("2.0", "1.9.9")).toBe(true);
+    expect(isNewerVersion("1.2.0", "1.2.0")).toBe(false);
+    expect(isNewerVersion("1.1.9", "1.2.0")).toBe(false);
+    expect(isNewerVersion("", "1.2.0")).toBe(false);
+  });
 });
 
 describe("updateManager", () => {
-  it("returns null when no update is available", async () => {
-    mockCheck.mockResolvedValue(null);
-    const result = await checkForUpdateNow();
-    expect(result).toBeNull();
-    expect(getAvailableUpdate()).toBeNull();
+  it("reports a newer release and tells whoever is listening", async () => {
+    const listener = vi.fn();
+    setUpdateCallback(listener);
+    release("v1.3.0");
+
+    expect(await checkForUpdateNow()).toEqual({ version: "1.3.0", body: "Notes" });
+    expect(listener).toHaveBeenCalledWith({ version: "1.3.0", body: "Notes" });
+    expect(mockFetch.mock.calls[0]?.[0]).toBe("https://api.github.com/repos/Riekie3/RieMail/releases/latest");
   });
 
-  it("returns update info when an update is available", async () => {
-    mockCheck.mockResolvedValue({
-      version: "1.2.3",
-      body: "Bug fixes",
-      downloadAndInstall: vi.fn(),
-    });
-
-    const result = await checkForUpdateNow();
-    expect(result).toEqual({ version: "1.2.3", body: "Bug fixes" });
-    expect(getAvailableUpdate()).toEqual({ version: "1.2.3", body: "Bug fixes" });
+  it("checks as soon as the checker starts", async () => {
+    release("v1.3.0");
+    startUpdateChecker();
+    await vi.waitFor(() => expect(getAvailableUpdate()?.version).toBe("1.3.0"));
   });
 
-  it("invokes callback when update is found", async () => {
-    const cb = vi.fn();
-    setUpdateCallback(cb);
+  it("stays quiet for the same version, and when nothing is published", async () => {
+    release("v1.2.0");
+    expect(await checkForUpdateNow()).toBeNull();
+    release("", "", 404);
+    expect(await checkForUpdateNow()).toBeNull();
+  });
 
-    mockCheck.mockResolvedValue({
-      version: "2.0.0",
-      body: null,
-      downloadAndInstall: vi.fn(),
-    });
+  it("fails loudly when GitHub cannot be asked", async () => {
+    release("", "", 403);
+    await expect(checkForUpdateNow()).rejects.toThrow("403");
+  });
 
+  it("opens the release page, and never a page elsewhere", async () => {
+    release("v1.3.0");
     await checkForUpdateNow();
-    expect(cb).toHaveBeenCalledWith({ version: "2.0.0", body: null });
-  });
+    await openUpdatePage();
+    expect(mockOpenUrl).toHaveBeenLastCalledWith(`${PAGE}/tag/v1.3.0`);
 
-  it("installUpdate calls downloadAndInstall and relaunch", async () => {
-    const mockDownloadAndInstall = vi.fn().mockResolvedValue(undefined);
-    mockCheck.mockResolvedValue({
-      version: "1.0.1",
-      body: null,
-      downloadAndInstall: mockDownloadAndInstall,
-    });
-    mockRelaunch.mockResolvedValue(undefined);
-
+    release("v1.4.0", "https://example.com/setup.exe");
     await checkForUpdateNow();
-    await installUpdate();
-
-    expect(mockDownloadAndInstall).toHaveBeenCalled();
-    expect(mockRelaunch).toHaveBeenCalled();
+    await openUpdatePage();
+    expect(mockOpenUrl).toHaveBeenLastCalledWith(PAGE);
   });
 
-  it("installUpdate throws if no update available", async () => {
-    await expect(installUpdate()).rejects.toThrow("No update available");
-  });
-
-  it("_resetForTesting clears state", async () => {
-    mockCheck.mockResolvedValue({
-      version: "3.0.0",
-      body: "New features",
-      downloadAndInstall: vi.fn(),
-    });
-    await checkForUpdateNow();
-    expect(getAvailableUpdate()).not.toBeNull();
-
-    _resetForTesting();
-    expect(getAvailableUpdate()).toBeNull();
+  it("refuses to open anything without an update", async () => {
+    await expect(openUpdatePage()).rejects.toThrow("No update available");
   });
 });

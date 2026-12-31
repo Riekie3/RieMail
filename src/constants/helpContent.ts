@@ -128,6 +128,19 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         relatedSettingsTab: "accounts",
       },
       {
+        id: "updates",
+        icon: Clock,
+        title: "New versions",
+        summary: "RieMail tells you when a newer version is on GitHub.",
+        description:
+          "When it starts, and every few hours while it stays open, RieMail looks at its releases page on GitHub. If there is a newer version you can open the download page, then run the new installer. Your mail and settings stay as they are.",
+        tips: [
+          { text: "Check at any time in Settings > About." },
+          { text: "Nothing is downloaded or installed without you." },
+        ],
+        relatedSettingsTab: "about",
+      },
+      {
         id: "initial-sync",
         icon: Clock,
         title: "Initial sync",

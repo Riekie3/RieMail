@@ -4,12 +4,12 @@ import { render, screen, fireEvent, waitFor, act } from "@testing-library/react"
 
 const mockGetAvailableUpdate = vi.fn();
 const mockSetUpdateCallback = vi.fn();
-const mockInstallUpdate = vi.fn();
+const mockOpenUpdatePage = vi.fn();
 
 vi.mock("@/services/updateManager", () => ({
   getAvailableUpdate: () => mockGetAvailableUpdate(),
   setUpdateCallback: (cb: unknown) => mockSetUpdateCallback(cb),
-  installUpdate: () => mockInstallUpdate(),
+  openUpdatePage: () => mockOpenUpdatePage(),
 }));
 
 import { UpdateToast } from "./UpdateToast";
@@ -17,7 +17,7 @@ import { UpdateToast } from "./UpdateToast";
 beforeEach(() => {
   mockGetAvailableUpdate.mockReset();
   mockSetUpdateCallback.mockReset();
-  mockInstallUpdate.mockReset();
+  mockOpenUpdatePage.mockReset();
 });
 
 describe("UpdateToast", () => {
@@ -32,7 +32,7 @@ describe("UpdateToast", () => {
     render(<UpdateToast />);
     expect(screen.getByText("RieMail v2.0.0 is available")).toBeTruthy();
     expect(screen.getByText("Later")).toBeTruthy();
-    expect(screen.getByText("Update Now")).toBeTruthy();
+    expect(screen.getByText("Download")).toBeTruthy();
   });
 
   it("renders when callback fires with an update", async () => {
@@ -65,15 +65,12 @@ describe("UpdateToast", () => {
     });
   });
 
-  it("shows Updating... on Update Now click", async () => {
+  it("opens the download page on Download", () => {
     mockGetAvailableUpdate.mockReturnValue({ version: "2.0.0", body: null });
-    mockInstallUpdate.mockReturnValue(new Promise(() => {})); // never resolves
+    mockOpenUpdatePage.mockResolvedValue(undefined);
     render(<UpdateToast />);
-    fireEvent.click(screen.getByText("Update Now"));
-
-    await waitFor(() => {
-      expect(screen.getByText("Updating...")).toBeTruthy();
-    });
+    fireEvent.click(screen.getByText("Download"));
+    expect(mockOpenUpdatePage).toHaveBeenCalled();
   });
 
   it("cleans up callback on unmount", () => {

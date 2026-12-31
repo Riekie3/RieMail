@@ -1617,7 +1617,7 @@ function DeveloperTab() {
   const [checkingForUpdate, setCheckingForUpdate] = useState(false);
   const [updateVersion, setUpdateVersion] = useState<string | null>(null);
   const [updateCheckDone, setUpdateCheckDone] = useState(false);
-  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateCheckFailed, setUpdateCheckFailed] = useState(false);
 
   useEffect(() => {
     async function load() {
@@ -1658,6 +1658,7 @@ function DeveloperTab() {
   const handleCheckForUpdate = async () => {
     setCheckingForUpdate(true);
     setUpdateCheckDone(false);
+    setUpdateCheckFailed(false);
     setUpdateVersion(null);
     try {
       const { checkForUpdateNow } = await import("@/services/updateManager");
@@ -1669,20 +1670,18 @@ function DeveloperTab() {
       }
     } catch (err) {
       console.error("Update check failed:", err);
-      setUpdateCheckDone(true);
+      setUpdateCheckFailed(true);
     } finally {
       setCheckingForUpdate(false);
     }
   };
 
-  const handleInstallUpdate = async () => {
-    setInstallingUpdate(true);
+  const handleDownloadUpdate = async () => {
     try {
-      const { installUpdate } = await import("@/services/updateManager");
-      await installUpdate();
+      const { openUpdatePage } = await import("@/services/updateManager");
+      await openUpdatePage();
     } catch (err) {
-      console.error("Update install failed:", err);
-      setInstallingUpdate(false);
+      console.error("Could not open the download page:", err);
     }
   };
 
@@ -1707,6 +1706,9 @@ function DeveloperTab() {
             {updateCheckDone && !updateVersion && (
               <p className="text-xs text-success mt-0.5">Up to date</p>
             )}
+            {updateCheckFailed && (
+              <p className="text-xs text-danger mt-0.5">Could not check. Try again later.</p>
+            )}
           </div>
           <div className="flex items-center gap-2">
             {updateVersion ? (
@@ -1714,10 +1716,9 @@ function DeveloperTab() {
                 variant="primary"
                 size="md"
                 icon={<Download size={14} />}
-                onClick={handleInstallUpdate}
-                disabled={installingUpdate}
+                onClick={handleDownloadUpdate}
               >
-                {installingUpdate ? "Updating..." : "Update & Restart"}
+                Download
               </Button>
             ) : (
               <Button
