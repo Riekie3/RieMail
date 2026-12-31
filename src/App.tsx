@@ -277,6 +277,10 @@ export default function App() {
           ui.setInboxViewMode(savedViewMode);
         }
 
+        if ((await getSetting("liquid_glass")) === "true") {
+          ui.setLiquidGlass(true);
+        }
+
         // Restore reduce motion preference
         const savedReduceMotion = await getSetting("reduce_motion");
         if (savedReduceMotion === "true") {
@@ -469,6 +473,12 @@ export default function App() {
     root.classList.remove("font-scale-small", "font-scale-default", "font-scale-large", "font-scale-xlarge");
     root.classList.add(`font-scale-${fontScale}`);
   }, [fontScale]);
+
+  // Sync liquid glass class to <html> element
+  const liquidGlass = useUIStore((s) => s.liquidGlass);
+  useEffect(() => {
+    document.documentElement.classList.toggle("liquid-glass", liquidGlass);
+  }, [liquidGlass]);
 
   // Sync reduce-motion class to <html> element
   useEffect(() => {

@@ -11,14 +11,14 @@ export function ReadingPane() {
 
   if (!selectedThread) {
     return (
-      <div className="flex-1 flex flex-col bg-bg-primary/50 glass-panel">
+      <div className="flex-1 flex flex-col bg-bg-primary/50 glass-panel glass-pane">
         <EmptyState illustration={ReadingPaneIllustration} title="RieMail" subtitle="Select an email to read" />
       </div>
     );
   }
 
   return (
-    <div className="flex-1 bg-bg-primary/50 overflow-hidden glass-panel">
+    <div className="flex-1 bg-bg-primary/50 overflow-hidden glass-panel glass-pane">
       <ThreadView thread={selectedThread} />
     </div>
   );

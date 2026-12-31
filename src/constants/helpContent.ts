@@ -1140,6 +1140,18 @@ export const HELP_CATEGORIES: HelpCategory[] = [
     icon: Palette,
     cards: [
       {
+        id: "liquid-glass",
+        icon: Palette,
+        title: "Liquid glass",
+        summary: "A frosted, see-through look you can switch on or off.",
+        description:
+          "Liquid glass shows the sidebar, message list and reading pane as rounded, frosted panels over a colorful background. It works with both light and dark themes. It is off until you switch it on.",
+        tips: [
+          { text: "Switch it in Settings > General > Appearance." },
+          { text: "If the screen flickers or feels slow, switch on Reduce motion or switch Liquid glass off." },
+        ],
+      },
+      {
         id: "theme",
         icon: Sun,
         title: "Light & dark mode",

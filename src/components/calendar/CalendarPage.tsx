@@ -272,7 +272,7 @@ export function CalendarPage() {
   }
 
   return (
-    <div className="flex flex-col flex-1 min-w-0 overflow-hidden bg-bg-primary">
+    <div className="flex flex-col flex-1 min-w-0 overflow-hidden bg-bg-primary glass-pane">
       <CalendarToolbar
         currentDate={currentDate}
         view={view}

@@ -41,6 +41,8 @@ export default function ThreadWindow() {
           setTheme(savedTheme);
         }
 
+        document.documentElement.classList.toggle("liquid-glass", (await getSetting("liquid_glass")) === "true");
+
         // Restore font scale
         const savedFontScale = await getSetting("font_size");
         if (savedFontScale === "small" || savedFontScale === "default" || savedFontScale === "large" || savedFontScale === "xlarge") {

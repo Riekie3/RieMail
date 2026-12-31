@@ -100,6 +100,8 @@ export function SettingsPage() {
   const setInboxViewMode = useUIStore((s) => s.setInboxViewMode);
   const reduceMotion = useUIStore((s) => s.reduceMotion);
   const setReduceMotion = useUIStore((s) => s.setReduceMotion);
+  const liquidGlass = useUIStore((s) => s.liquidGlass);
+  const setLiquidGlass = useUIStore((s) => s.setLiquidGlass);
   const accounts = useAccountStore((s) => s.accounts);
   const removeAccountFromStore = useAccountStore((s) => s.removeAccount);
   const { tab } = useParams({ strict: false }) as { tab?: string };
@@ -357,7 +359,7 @@ export function SettingsPage() {
   const activeTabDef = tabs.find((t) => t.id === activeTab);
 
   return (
-    <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-bg-primary/50">
+    <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-bg-primary/50 glass-pane">
       {/* Header */}
       <div className="flex items-center gap-3 px-5 py-3 border-b border-border-primary shrink-0 bg-bg-primary/60 backdrop-blur-sm">
         <button
@@ -506,6 +508,12 @@ export function SettingsPage() {
                         <option value="split">Split (Categories)</option>
                       </select>
                     </SettingRow>
+                    <ToggleRow
+                      label="Liquid glass"
+                      description="Frosted, see-through rounded panels over a colorful background"
+                      checked={liquidGlass}
+                      onToggle={() => setLiquidGlass(!liquidGlass)}
+                    />
                     <ToggleRow
                       label="Reduce motion"
                       description="Disable animated background effects (fixes flickering on some GPUs)"

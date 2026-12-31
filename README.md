@@ -12,21 +12,37 @@
 
 > RieMail is in early development. There is no public release yet.
 
+![The RieMail inbox](docs/screenshots/inbox.png)
+
+*Screenshots use made-up mail.*
+
+### Liquid glass
+
+An optional frosted look, switched on in Settings > General.
+
+| Light | Dark |
+| --- | --- |
+| ![Liquid glass, light theme](docs/screenshots/liquid-glass-light.png) | ![Liquid glass, dark theme](docs/screenshots/liquid-glass-dark.png) |
+
+### Rules from a right-click
+
+![The Create Rule box](docs/screenshots/create-rule.png)
+
 ## Features
 
-- Gmail (API) and IMAP/SMTP accounts
+- Gmail (API), IMAP/SMTP and POP accounts
+- Mail data files you can keep where you like and open on another PC (passwords are not saved in them)
+- Import from Outlook (.pst) and Windows Live Mail
+- Mail rules, also created by right-clicking a message
+- Choose how often new mail is checked
+- Light and dark themes, accent colors and an optional liquid glass look
 - Threaded conversations and full-text search with Gmail-style operators
 - Rich text composer with undo send, scheduled send, signatures and templates
-- Snooze, filters, smart folders, quick steps and follow-up reminders
+- Snooze, smart folders, quick steps and follow-up reminders
 - Google Calendar and CalDAV calendars
 - Tasks
 - Optional AI features using your own API key or a local model
 - Remote image blocking and sanitized, sandboxed email rendering
-
-## Planned
-
-- POP accounts
-- Backup and restore to move mail to another PC, including Outlook PST
 
 ## Building from source
 

@@ -484,7 +484,7 @@ export function ThreadView({ thread }: ThreadViewProps) {
             className="absolute inset-0 z-10 bg-black/20 @[640px]:hidden"
             onClick={toggleContactSidebar}
           />
-          <div className="absolute right-0 top-0 bottom-0 z-20 shadow-xl @[640px]:relative @[640px]:z-auto @[640px]:shadow-none">
+          <div className="glass-overlay absolute right-0 top-0 bottom-0 z-20 shadow-xl @[640px]:relative @[640px]:z-auto @[640px]:shadow-none">
             <ContactSidebar
               email={primarySender}
               name={primarySenderName}

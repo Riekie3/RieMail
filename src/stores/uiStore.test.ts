@@ -118,6 +118,14 @@ describe("uiStore", () => {
     expect(useUIStore.getState().markAsReadBehavior).toBe("manual");
   });
 
+  it("liquid glass is off until switched on", () => {
+    expect(useUIStore.getState().liquidGlass).toBe(false);
+    useUIStore.getState().setLiquidGlass(true);
+    expect(useUIStore.getState().liquidGlass).toBe(true);
+    useUIStore.getState().setLiquidGlass(false);
+    expect(useUIStore.getState().liquidGlass).toBe(false);
+  });
+
   it("setFontScale should persist to DB and update state", () => {
     expect(useUIStore.getState().fontScale).toBe("default");
 
