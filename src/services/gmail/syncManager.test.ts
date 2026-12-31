@@ -51,6 +51,7 @@ import {
   syncAccount,
   startBackgroundSync,
   stopBackgroundSync,
+  setSyncInterval,
   triggerSync,
   onSyncStatus,
 } from "./syncManager";
@@ -186,6 +187,46 @@ describe("syncManager", () => {
 
       expect(mockDeltaSync).not.toHaveBeenCalled();
       expect(mockGetAccount).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("setSyncInterval", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      mockGetAccount.mockResolvedValue(makeGmailAccount("a1", "100"));
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      setSyncInterval(null);
+    });
+
+    const checksAfter = async (minutes: number) => {
+      mockDeltaSync.mockClear();
+      await vi.advanceTimersByTimeAsync(minutes * 60_000);
+      return mockDeltaSync.mock.calls.length;
+    };
+
+    it("checks as often as asked, also when changed while running", async () => {
+      startBackgroundSync(["a1"], true);
+      expect(await checksAfter(2)).toBe(2);
+
+      setSyncInterval("10");
+      expect(await checksAfter(9)).toBe(0);
+      expect(await checksAfter(1)).toBe(1);
+    });
+
+    it("stops checking on a schedule at 0, and uses a minute for nonsense", async () => {
+      setSyncInterval("0");
+      startBackgroundSync(["a1"], true);
+      expect(await checksAfter(120)).toBe(0);
+
+      setSyncInterval("soon");
+      expect(await checksAfter(1)).toBe(1);
+    });
+
+    it("does not start a schedule by itself", async () => {
+      setSyncInterval("5");
+      expect(await checksAfter(30)).toBe(0);
     });
   });
 

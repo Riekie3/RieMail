@@ -137,7 +137,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
         tips: [
           { text: "Change the sync period (30 days to 1 year) in Settings > Accounts." },
           { text: "The app is fully usable during the initial sync." },
-          { text: "Delta sync runs every 60 seconds after the first sync completes." },
+          { text: "New mail is checked every minute. Change this in Settings > Accounts > Check for New Mail." },
           { text: "Gmail: if sync history expires (~30 days offline), the app auto-falls back to a full sync." },
           { text: "IMAP: if folder UIDVALIDITY changes, the app resyncs that folder automatically." },
         ],
@@ -1292,7 +1292,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
           "Press F5 to immediately sync the current folder or label instead of waiting for the next 60-second background sync cycle. This is useful when you're expecting an email and don't want to wait, or after making changes in another client. For Gmail, this fetches new history changes; for IMAP, it checks for new UIDs in the current folder.",
         tips: [
           { text: "Sync current folder", shortcut: "F5" },
-          { text: "Background sync runs every 60 seconds automatically." },
+          { text: "Background sync runs every minute, or as often as you choose in Settings > Accounts." },
           { text: "Manual sync is useful when you're expecting a new email." },
         ],
       },

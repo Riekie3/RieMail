@@ -11,7 +11,7 @@ import { removeClient, reauthorizeAccount } from "@/services/gmail/tokenManager"
 import { releaseAccount } from "@/services/dataFiles";
 import { DataFilesSettings } from "./DataFilesSettings";
 import { PopServerSettings } from "@/components/accounts/PopServerCopy";
-import { triggerSync, forceFullSync, resyncAccount } from "@/services/gmail/syncManager";
+import { triggerSync, forceFullSync, resyncAccount, setSyncInterval } from "@/services/gmail/syncManager";
 import {
   registerComposeShortcut,
   getCurrentShortcut,
@@ -112,6 +112,7 @@ export function SettingsPage() {
   const [apiSettingsSaved, setApiSettingsSaved] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncPeriodDays, setSyncPeriodDays] = useState("365");
+  const [syncIntervalMinutes, setSyncIntervalMinutes] = useState("1");
   const [blockRemoteImages, setBlockRemoteImages] = useState(true);
   const [phishingDetectionEnabled, setPhishingDetectionEnabled] = useState(true);
   const [phishingSensitivity, setPhishingSensitivity] = useState<"low" | "default" | "high">("default");
@@ -165,6 +166,7 @@ export function SettingsPage() {
       if (phishingSens === "low" || phishingSens === "high") setPhishingSensitivity(phishingSens);
       const syncDays = await getSetting("sync_period_days");
       setSyncPeriodDays(syncDays ?? "365");
+      setSyncIntervalMinutes((await getSetting("sync_interval_minutes")) ?? "1");
 
       // Load autostart state
       try {
@@ -1013,6 +1015,36 @@ export function SettingsPage() {
                         {isSyncing ? "Syncing..." : "Full resync"}
                       </Button>
                     </div>
+                  </Section>
+
+                  <Section title="Check for New Mail">
+                    <SettingRow label="Check for new mail">
+                      <select
+                        aria-label="Check for new mail"
+                        value={syncIntervalMinutes}
+                        onChange={async (e) => {
+                          const val = e.target.value;
+                          setSyncIntervalMinutes(val);
+                          setSyncInterval(val);
+                          await setSetting("sync_interval_minutes", val);
+                        }}
+                        className="w-48 bg-bg-tertiary text-text-primary text-sm px-3 py-1.5 rounded-md border border-border-primary focus:border-accent outline-none"
+                      >
+                        <option value="1">Every minute</option>
+                        <option value="2">Every 2 minutes</option>
+                        <option value="5">Every 5 minutes</option>
+                        <option value="10">Every 10 minutes</option>
+                        <option value="15">Every 15 minutes</option>
+                        <option value="30">Every 30 minutes</option>
+                        <option value="60">Every hour</option>
+                        <option value="0">Only when I ask</option>
+                      </select>
+                    </SettingRow>
+                    <p className="text-xs text-text-tertiary">
+                      {syncIntervalMinutes === "0"
+                        ? "Mail is checked when RieMail starts, and when you choose Check mail or Sync."
+                        : "Applies to all accounts, including their calendars."}
+                    </p>
                   </Section>
 
                   <Section title="Sync Period">

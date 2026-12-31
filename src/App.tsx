@@ -17,6 +17,7 @@ import { startDataFileSaver, stopDataFileSaver } from "./services/dataFiles";
 import { getSetting } from "./services/db/settings";
 import {
   startBackgroundSync,
+  setSyncInterval,
   stopBackgroundSync,
   syncAccount,
   triggerSync,
@@ -328,6 +329,7 @@ export default function App() {
         }
 
         // Start background sync for active accounts
+        setSyncInterval(await getSetting("sync_interval_minutes"));
         if (activeIds.length > 0) {
           startBackgroundSync(activeIds);
         }

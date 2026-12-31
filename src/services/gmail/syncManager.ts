@@ -14,7 +14,9 @@ import { getVisibleCalendars, upsertCalendar, updateCalendarSyncToken } from "..
 import { upsertCalendarEvent, deleteEventByRemoteId } from "../db/calendarEvents";
 import { syncPopAccount } from "../pop3/popSync";
 
-const SYNC_INTERVAL_MS = 60_000; // 60 seconds — delta syncs are lightweight (single API call when idle)
+// Delta syncs are lightweight (a single API call when idle), so every minute unless the user says otherwise
+const DEFAULT_INTERVAL_MINUTES = 1;
+let intervalMinutes = DEFAULT_INTERVAL_MINUTES;
 
 /** Map IMAP sync phases to the SyncProgress phases the UI understands. */
 function mapImapPhase(phase: string): "labels" | "threads" | "messages" | "done" {
@@ -26,6 +28,8 @@ function mapImapPhase(phase: string): "labels" | "threads" | "messages" | "done"
 }
 
 let syncTimer: ReturnType<typeof setInterval> | null = null;
+/** The accounts checked on a schedule, while background sync is on. */
+let scheduledAccountIds: string[] | null = null;
 let syncPromise: Promise<void> | null = null;
 let pendingAccountIds: string[] | null = null;
 
@@ -314,22 +318,44 @@ export async function syncAccount(accountId: string): Promise<void> {
  */
 export function startBackgroundSync(accountIds: string[], skipImmediateSync = false): void {
   stopBackgroundSync();
+  scheduledAccountIds = accountIds;
 
   if (!skipImmediateSync) {
     // Immediate sync
     runSync(accountIds);
   }
 
-  // Periodic sync
+  schedule();
+}
+
+function schedule(): void {
+  if (syncTimer) clearInterval(syncTimer);
+  syncTimer = null;
+  const accountIds = scheduledAccountIds;
+  if (!accountIds || intervalMinutes === 0) return;
   syncTimer = setInterval(() => {
     runSync(accountIds);
-  }, SYNC_INTERVAL_MS);
+  }, intervalMinutes * 60_000);
+}
+
+/**
+ * How often to check for new mail, from the stored setting. 0 leaves it to the
+ * check at start-up and the ones the user asks for.
+ */
+export function setSyncInterval(setting: string | null): void {
+  const minutes = setting === null || setting === "" ? NaN : Number(setting);
+  intervalMinutes = Number.isInteger(minutes) && minutes >= 0 && minutes <= 1440
+    ? minutes
+    : DEFAULT_INTERVAL_MINUTES;
+  // The next check is counted from now
+  schedule();
 }
 
 /**
  * Stop the background sync timer.
  */
 export function stopBackgroundSync(): void {
+  scheduledAccountIds = null;
   if (syncTimer) {
     clearInterval(syncTimer);
     syncTimer = null;
