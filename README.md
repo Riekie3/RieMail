@@ -10,7 +10,7 @@
 
 ---
 
-> RieMail is in early development. There is no public release yet.
+> **[Download for Windows](https://github.com/Riekie3/RieMail/releases/latest)**. RieMail is an early version: keep a copy of important mail elsewhere. The installer is not code signed, so Windows shows a warning.
 
 ![The RieMail inbox](docs/screenshots/inbox.png)
 
